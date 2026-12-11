@@ -20,6 +20,18 @@ export interface AuthResponseData {
   token: string;
 }
 
+function duplicateEmailError(): AppError {
+  return new AppError(
+    409,
+    'EMAIL_ALREADY_EXISTS',
+    'An account with this email already exists.',
+  );
+}
+
+function invalidCredentialsError(): AppError {
+  return new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+}
+
 /**
  * Registers a new regular USER account and returns a safe user profile with an access token.
  */
@@ -32,11 +44,7 @@ export async function registerUser(
   });
 
   if (existingUser) {
-    throw new AppError(
-      409,
-      'EMAIL_ALREADY_EXISTS',
-      'An account with this email already exists.',
-    );
+    throw duplicateEmailError();
   }
 
   const passwordHash = await bcrypt.hash(input.password, BCRYPT_SALT_ROUNDS);
@@ -57,11 +65,7 @@ export async function registerUser(
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === 'P2002'
     ) {
-      throw new AppError(
-        409,
-        'EMAIL_ALREADY_EXISTS',
-        'An account with this email already exists.',
-      );
+      throw duplicateEmailError();
     }
     throw error;
   }
@@ -87,11 +91,7 @@ export async function loginUser(input: LoginInput): Promise<AuthResponseData> {
   });
 
   if (!userRecord) {
-    throw new AppError(
-      401,
-      'INVALID_CREDENTIALS',
-      'Invalid email or password.',
-    );
+    throw invalidCredentialsError();
   }
 
   const isPasswordValid = await bcrypt.compare(
@@ -100,11 +100,7 @@ export async function loginUser(input: LoginInput): Promise<AuthResponseData> {
   );
 
   if (!isPasswordValid) {
-    throw new AppError(
-      401,
-      'INVALID_CREDENTIALS',
-      'Invalid email or password.',
-    );
+    throw invalidCredentialsError();
   }
 
   const token = signAccessToken(userRecord.id);
