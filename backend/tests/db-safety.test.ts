@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   assertSafeTestEnvironment,
   verifyDevSeedDatabaseSafety,
@@ -6,6 +6,10 @@ import {
   type DatabaseQueryable,
 } from '../src/lib/db-safety';
 import { prisma } from '../src/lib/prisma';
+
+afterAll(async () => {
+  await prisma.$disconnect();
+});
 
 function createMockQueryable(
   rows: Array<{ current_database: string; current_user: string }>,

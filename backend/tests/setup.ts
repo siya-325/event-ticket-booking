@@ -1,12 +1,19 @@
-import dotenv from 'dotenv';
+import fs from 'fs';
 import path from 'path';
+import dotenv from 'dotenv';
+import { assertSafeTestEnvironment } from '../src/lib/db-safety';
 
-dotenv.config({
-  path: path.resolve(process.cwd(), '.env.test'),
-});
+const envTestPath = path.resolve(process.cwd(), '.env.test');
 
-if (!process.env.DATABASE_URL && process.env.TEST_DATABASE_URL) {
-  process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+if (!fs.existsSync(envTestPath)) {
+  throw new Error(
+    `Missing required test environment file at ${envTestPath}. Refusing to fall back to .env.`,
+  );
 }
 
-process.env.NODE_ENV = 'test';
+dotenv.config({
+  path: envTestPath,
+  override: true,
+});
+
+assertSafeTestEnvironment(process.env);
