@@ -1,0 +1,439 @@
+import { Prisma, Role } from '@prisma/client';
+import request from 'supertest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+import app from '../src/app';
+import { verifyTestDatabaseSafety } from '../src/lib/db-safety';
+import { prisma } from '../src/lib/prisma';
+import { signAccessToken } from '../src/utils/jwt';
+import { cleanTestDatabase } from './helpers/test-db';
+
+interface FixtureUser {
+  id: string;
+  token: string;
+}
+
+async function createUserFixture(
+  role: Role,
+  emailSuffix: string,
+): Promise<FixtureUser> {
+  const user = await prisma.user.create({
+    data: {
+      name: role === Role.ADMIN ? 'Test Admin' : 'Test User',
+      email: `${role.toLowerCase()}-${emailSuffix}@example.com`,
+      passwordHash: 'not-used-for-bearer-token-tests',
+      role,
+    },
+    select: { id: true },
+  });
+
+  return {
+    id: user.id,
+    token: signAccessToken(user.id),
+  };
+}
+
+function buildValidEventPayload(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    eventCode: 'EVT-009',
+    name: 'Ahmedabad Music Festival',
+    venue: 'Riverfront Event Centre, Ahmedabad',
+    category: 'Concert',
+    startsAt: '2027-02-20T18:00:00+05:30',
+    ticketPrice: 999.5,
+    seatsAvailable: 150,
+    ...overrides,
+  };
+}
+
+describe('Event Management Endpoints (Phase 3)', () => {
+  beforeAll(async () => {
+    await verifyTestDatabaseSafety(prisma);
+  });
+
+  beforeEach(async () => {
+    await cleanTestDatabase();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  afterAll(async () => {
+    await cleanTestDatabase();
+    await prisma.$disconnect();
+  });
+
+  describe('POST /api/events', () => {
+    it('creates an event as ADMIN and persists it in PostgreSQL with UTC timestamp and 2-decimal price string', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'create-success');
+
+      const response = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send(buildValidEventPayload());
+
+      expect(response.status).toBe(201);
+      expect(response.body).toEqual({
+        success: true,
+        message: 'Event created successfully.',
+        data: {
+          event: {
+            id: expect.stringMatching(
+              /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+            ),
+            eventCode: 'EVT-009',
+            name: 'Ahmedabad Music Festival',
+            venue: 'Riverfront Event Centre, Ahmedabad',
+            category: 'Concert',
+            startsAt: '2027-02-20T12:30:00.000Z',
+            ticketPrice: '999.50',
+            seatsAvailable: 150,
+            createdAt: expect.any(String),
+            updatedAt: expect.any(String),
+            deletedAt: null,
+          },
+        },
+      });
+
+      const dbEvent = await prisma.event.findUnique({
+        where: { id: response.body.data.event.id },
+      });
+      expect(dbEvent).not.toBeNull();
+      expect(dbEvent?.eventCode).toBe('EVT-009');
+      expect(dbEvent?.startsAt.toISOString()).toBe('2027-02-20T12:30:00.000Z');
+      expect(dbEvent?.ticketPrice.toFixed(2)).toBe('999.50');
+      expect(dbEvent?.seatsAvailable).toBe(150);
+      expect(dbEvent?.deletedAt).toBeNull();
+    });
+
+    it('rejects unauthenticated requests with 401 UNAUTHORIZED', async () => {
+      const response = await request(app)
+        .post('/api/events')
+        .send(buildValidEventPayload());
+
+      expect(response.status).toBe(401);
+      expect(response.body).toEqual({
+        success: false,
+        error: {
+          code: 'UNAUTHORIZED',
+          message: expect.any(String),
+        },
+      });
+      expect(await prisma.event.count()).toBe(0);
+    });
+
+    it('rejects regular USER requests with 403 FORBIDDEN', async () => {
+      const user = await createUserFixture(Role.USER, 'create-forbidden');
+
+      const response = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${user.token}`)
+        .send(buildValidEventPayload());
+
+      expect(response.status).toBe(403);
+      expect(response.body).toEqual({
+        success: false,
+        error: {
+          code: 'FORBIDDEN',
+          message: expect.any(String),
+        },
+      });
+      expect(await prisma.event.count()).toBe(0);
+    });
+
+    it('rejects missing required fields and unsupported request fields with 400 VALIDATION_ERROR', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'create-validation');
+
+      const missingRes = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({
+          eventCode: 'EVT-010',
+          name: 'Partial Payload',
+        });
+
+      expect(missingRes.status).toBe(400);
+      expect(missingRes.body.success).toBe(false);
+      expect(missingRes.body.error.code).toBe('VALIDATION_ERROR');
+      expect(missingRes.body.error.details.length).toBeGreaterThan(0);
+
+      const extraFieldRes = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send(buildValidEventPayload({ deletedAt: null, extraProp: 'nope' }));
+
+      expect(extraFieldRes.status).toBe(400);
+      expect(extraFieldRes.body.success).toBe(false);
+      expect(extraFieldRes.body.error.code).toBe('VALIDATION_ERROR');
+      expect(await prisma.event.count()).toBe(0);
+    });
+
+    it('normalizes eventCode whitespace and casing, and enforces uniqueness across active and soft-deleted events', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'create-code');
+
+      const firstRes = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send(
+          buildValidEventPayload({
+            eventCode: '  evt-009  ',
+            name: '  Spring Gala  ',
+            venue: '  Grand Hall  ',
+            category: '  Concert  ',
+          }),
+        );
+
+      expect(firstRes.status).toBe(201);
+      expect(firstRes.body.data.event.eventCode).toBe('EVT-009');
+      expect(firstRes.body.data.event.name).toBe('Spring Gala');
+      expect(firstRes.body.data.event.venue).toBe('Grand Hall');
+      expect(firstRes.body.data.event.category).toBe('Concert');
+
+      const duplicateExactRes = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send(buildValidEventPayload({ eventCode: 'EVT-009' }));
+
+      expect(duplicateExactRes.status).toBe(409);
+      expect(duplicateExactRes.body).toEqual({
+        success: false,
+        error: {
+          code: 'EVENT_CODE_ALREADY_EXISTS',
+          message: expect.any(String),
+        },
+      });
+
+      const duplicateCaseRes = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send(buildValidEventPayload({ eventCode: 'Evt-009' }));
+
+      expect(duplicateCaseRes.status).toBe(409);
+      expect(duplicateCaseRes.body.error.code).toBe(
+        'EVENT_CODE_ALREADY_EXISTS',
+      );
+
+      await prisma.event.create({
+        data: {
+          eventCode: 'EVT-SOFT-DEL',
+          name: 'Soft Deleted Event',
+          venue: 'Old Venue',
+          category: 'Theatre',
+          startsAt: new Date('2027-03-01T10:00:00.000Z'),
+          ticketPrice: new Prisma.Decimal('250.00'),
+          seatsAvailable: 20,
+          deletedAt: new Date('2026-12-01T10:00:00.000Z'),
+        },
+      });
+
+      const duplicateSoftDeletedRes = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send(buildValidEventPayload({ eventCode: 'evt-soft-del' }));
+
+      expect(duplicateSoftDeletedRes.status).toBe(409);
+      expect(duplicateSoftDeletedRes.body.error.code).toBe(
+        'EVENT_CODE_ALREADY_EXISTS',
+      );
+      expect(await prisma.event.count()).toBe(2);
+    });
+
+    it('handles concurrent duplicate eventCode creations safely with 409 EVENT_CODE_ALREADY_EXISTS', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'create-concurrent');
+
+      const [resA, resB] = await Promise.all([
+        request(app)
+          .post('/api/events')
+          .set('Authorization', `Bearer ${admin.token}`)
+          .send(buildValidEventPayload({ eventCode: 'EVT-RACE-01' })),
+        request(app)
+          .post('/api/events')
+          .set('Authorization', `Bearer ${admin.token}`)
+          .send(buildValidEventPayload({ eventCode: 'evt-race-01' })),
+      ]);
+
+      const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([201, 409]);
+
+      const conflictRes = resA.status === 409 ? resA : resB;
+      expect(conflictRes.body.error.code).toBe('EVENT_CODE_ALREADY_EXISTS');
+      expect(await prisma.event.count()).toBe(1);
+    });
+
+    it('rejects invalid ticketPrice values (negative, >2 decimals, >Decimal(10,2), numeric strings)', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'create-price');
+
+      const invalidPrices = [
+        -1,
+        -0.01,
+        19.999,
+        0.001,
+        100000000,
+        '999.50',
+        null,
+      ];
+
+      for (const ticketPrice of invalidPrices) {
+        const res = await request(app)
+          .post('/api/events')
+          .set('Authorization', `Bearer ${admin.token}`)
+          .send(
+            buildValidEventPayload({
+              eventCode: `EVT-P-${String(ticketPrice)}`.slice(0, 20),
+              ticketPrice,
+            }),
+          );
+
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      }
+
+      expect(await prisma.event.count()).toBe(0);
+    });
+
+    it('rejects invalid seatsAvailable values (negative, fractional, >INT4 max, numeric strings)', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'create-seats');
+
+      const invalidSeats = [-1, 10.5, 2147483648, '100', null];
+
+      for (const seatsAvailable of invalidSeats) {
+        const res = await request(app)
+          .post('/api/events')
+          .set('Authorization', `Bearer ${admin.token}`)
+          .send(
+            buildValidEventPayload({
+              eventCode: `EVT-S-${String(seatsAvailable)}`.slice(0, 20),
+              seatsAvailable,
+            }),
+          );
+
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      }
+
+      expect(await prisma.event.count()).toBe(0);
+    });
+
+    it('rejects invalid datetimes, missing timezones, and invalid calendar dates', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'create-dates-bad');
+
+      const invalidDates = [
+        'not-a-date',
+        '2027-02-20',
+        '2027-02-20T18:00:00',
+        '2027-02-29T18:00:00Z',
+        '2027-02-30T18:00:00Z',
+        '2027-04-31T18:00:00+05:30',
+        '2027-13-01T18:00:00Z',
+      ];
+
+      for (let idx = 0; idx < invalidDates.length; idx += 1) {
+        const res = await request(app)
+          .post('/api/events')
+          .set('Authorization', `Bearer ${admin.token}`)
+          .send(
+            buildValidEventPayload({
+              eventCode: `EVT-DATE-${idx}`,
+              startsAt: invalidDates[idx],
+            }),
+          );
+
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      }
+
+      expect(await prisma.event.count()).toBe(0);
+    });
+
+    it('rejects past start times, elapsed times on the current day, and the exact current instant with 400 INVALID_EVENT_DATE', async () => {
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: new Date('2026-12-12T12:00:00.000Z'),
+      });
+      const admin = await createUserFixture(Role.ADMIN, 'create-past');
+
+      const pastRes = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send(
+          buildValidEventPayload({
+            eventCode: 'EVT-PAST-1',
+            startsAt: '2026-12-11T12:00:00.000Z',
+          }),
+        );
+
+      expect(pastRes.status).toBe(400);
+      expect(pastRes.body.error.code).toBe('INVALID_EVENT_DATE');
+
+      const elapsedTodayRes = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send(
+          buildValidEventPayload({
+            eventCode: 'EVT-PAST-2',
+            startsAt: '2026-12-12T11:59:59.000Z',
+          }),
+        );
+
+      expect(elapsedTodayRes.status).toBe(400);
+      expect(elapsedTodayRes.body.error.code).toBe('INVALID_EVENT_DATE');
+
+      const currentInstantRes = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send(
+          buildValidEventPayload({
+            eventCode: 'EVT-PAST-3',
+            startsAt: '2026-12-12T12:00:00.000Z',
+          }),
+        );
+
+      expect(currentInstantRes.status).toBe(400);
+      expect(currentInstantRes.body.error.code).toBe('INVALID_EVENT_DATE');
+      expect(await prisma.event.count()).toBe(0);
+    });
+
+    it('allows zero-price and zero-seat events and serializes decimal prices with two decimal places', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'create-zero');
+
+      const freeRes = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send(
+          buildValidEventPayload({
+            eventCode: 'EVT-FREE',
+            ticketPrice: 0,
+            seatsAvailable: 0,
+          }),
+        );
+
+      expect(freeRes.status).toBe(201);
+      expect(freeRes.body.data.event.ticketPrice).toBe('0.00');
+      expect(freeRes.body.data.event.seatsAvailable).toBe(0);
+
+      const wholePriceRes = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send(
+          buildValidEventPayload({
+            eventCode: 'EVT-WHOLE',
+            ticketPrice: 500,
+          }),
+        );
+
+      expect(wholePriceRes.status).toBe(201);
+      expect(wholePriceRes.body.data.event.ticketPrice).toBe('500.00');
+    });
+  });
+});
