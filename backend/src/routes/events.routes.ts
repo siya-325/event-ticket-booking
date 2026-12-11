@@ -3,14 +3,21 @@ import {
   createEventHandler,
   listEventsHandler,
   searchEventsHandler,
+  updateEventHandler,
 } from '../controllers/events.controller';
 import { authenticate, requireAdmin } from '../middleware/auth.middleware';
-import { validateBody, validateQuery } from '../middleware/validate.middleware';
+import {
+  validateBody,
+  validateParams,
+  validateQuery,
+} from '../middleware/validate.middleware';
 import { asyncHandler } from '../utils/async-handler';
 import {
   createEventSchema,
+  eventIdParamsSchema,
   listEventsQuerySchema,
   searchEventsQuerySchema,
+  updateEventSchema,
 } from '../validators/events.validator';
 
 const eventsRouter = Router();
@@ -34,6 +41,14 @@ eventsRouter.post(
   requireAdmin,
   validateBody(createEventSchema),
   asyncHandler(createEventHandler),
+);
+
+eventsRouter.put(
+  '/:id',
+  requireAdmin,
+  validateParams(eventIdParamsSchema),
+  validateBody(updateEventSchema),
+  asyncHandler(updateEventHandler),
 );
 
 export default eventsRouter;

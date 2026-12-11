@@ -65,3 +65,28 @@ export function validateQuery<T extends ZodTypeAny>(schema: T): RequestHandler {
     next();
   };
 }
+
+/**
+ * Validates `req.params` against a Zod schema and replaces it with parsed output.
+ */
+export function validateParams<T extends ZodTypeAny>(
+  schema: T,
+): RequestHandler {
+  return (req, _res, next) => {
+    const parsed = schema.safeParse(req.params);
+    if (!parsed.success) {
+      next(
+        new AppError(
+          400,
+          'VALIDATION_ERROR',
+          'Route parameter validation failed.',
+          formatZodErrorDetails(parsed.error),
+        ),
+      );
+      return;
+    }
+
+    req.params = parsed.data as typeof req.params;
+    next();
+  };
+}

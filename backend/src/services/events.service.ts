@@ -1,10 +1,12 @@
 import { Prisma, Role, type Event } from '@prisma/client';
+import { lockEventRowForUpdate } from '../lib/event-lock';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../utils/app-error';
 import type {
   CreateEventInput,
   ListEventsQuery,
   SearchEventsQuery,
+  UpdateEventInput,
 } from '../validators/events.validator';
 
 export interface SerializedEvent {
@@ -43,6 +45,10 @@ function duplicateEventCodeError(): AppError {
     'EVENT_CODE_ALREADY_EXISTS',
     'An event with this event code already exists.',
   );
+}
+
+function eventNotFoundError(): AppError {
+  return new AppError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 }
 
 function invalidFutureDateError(): AppError {
@@ -205,4 +211,79 @@ export async function searchEvents(
   userRole: Role,
 ): Promise<EventListResult> {
   return queryEvents(query, userRole);
+}
+
+/**
+ * Partially updates an existing non-deleted event under a PostgreSQL FOR UPDATE row lock.
+ */
+export async function updateEvent(
+  eventId: string,
+  input: UpdateEventInput,
+): Promise<SerializedEvent> {
+  return prisma.$transaction(async (tx) => {
+    const locked = await lockEventRowForUpdate(tx, eventId);
+    if (!locked) {
+      throw eventNotFoundError();
+    }
+
+    const existing = await tx.event.findUnique({
+      where: { id: eventId },
+    });
+
+    if (!existing || existing.deletedAt !== null) {
+      throw eventNotFoundError();
+    }
+
+    const now = new Date();
+
+    if (input.startsAt !== undefined) {
+      const startsAtChanged =
+        input.startsAt.getTime() !== existing.startsAt.getTime();
+      if (startsAtChanged && input.startsAt.getTime() <= now.getTime()) {
+        throw invalidFutureDateError();
+      }
+    }
+
+    if (
+      input.eventCode !== undefined &&
+      input.eventCode !== existing.eventCode
+    ) {
+      const conflicting = await tx.event.findUnique({
+        where: { eventCode: input.eventCode },
+        select: { id: true },
+      });
+
+      if (conflicting) {
+        throw duplicateEventCodeError();
+      }
+    }
+
+    try {
+      const updated = await tx.event.update({
+        where: { id: eventId },
+        data: {
+          ...(input.eventCode !== undefined
+            ? { eventCode: input.eventCode }
+            : {}),
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.venue !== undefined ? { venue: input.venue } : {}),
+          ...(input.category !== undefined ? { category: input.category } : {}),
+          ...(input.startsAt !== undefined ? { startsAt: input.startsAt } : {}),
+          ...(input.ticketPrice !== undefined
+            ? { ticketPrice: input.ticketPrice }
+            : {}),
+        },
+      });
+
+      return serializeEvent(updated);
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw duplicateEventCodeError();
+      }
+      throw error;
+    }
+  });
 }

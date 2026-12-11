@@ -115,48 +115,68 @@ const seatsAvailableSchema = z
     'Seats available exceeds the supported integer column limit.',
   );
 
+const editableEventFields = {
+  eventCode: z
+    .string({
+      required_error: 'Event code is required.',
+      invalid_type_error: 'Event code must be a string.',
+    })
+    .trim()
+    .min(3, 'Event code must be between 3 and 30 characters.')
+    .max(30, 'Event code must be between 3 and 30 characters.')
+    .transform((value) => value.toUpperCase()),
+  name: z
+    .string({
+      required_error: 'Event name is required.',
+      invalid_type_error: 'Event name must be a string.',
+    })
+    .trim()
+    .min(2, 'Event name must be between 2 and 150 characters.')
+    .max(150, 'Event name must be between 2 and 150 characters.'),
+  venue: z
+    .string({
+      required_error: 'Venue is required.',
+      invalid_type_error: 'Venue must be a string.',
+    })
+    .trim()
+    .min(2, 'Venue must be between 2 and 200 characters.')
+    .max(200, 'Venue must be between 2 and 200 characters.'),
+  category: z
+    .string({
+      required_error: 'Category is required.',
+      invalid_type_error: 'Category must be a string.',
+    })
+    .trim()
+    .min(2, 'Category must be between 2 and 50 characters.')
+    .max(50, 'Category must be between 2 and 50 characters.'),
+  startsAt: startsAtSchema,
+  ticketPrice: ticketPriceSchema,
+};
+
 export const createEventSchema = z
   .object({
-    eventCode: z
-      .string({
-        required_error: 'Event code is required.',
-        invalid_type_error: 'Event code must be a string.',
-      })
-      .trim()
-      .min(3, 'Event code must be between 3 and 30 characters.')
-      .max(30, 'Event code must be between 3 and 30 characters.')
-      .transform((value) => value.toUpperCase()),
-    name: z
-      .string({
-        required_error: 'Event name is required.',
-        invalid_type_error: 'Event name must be a string.',
-      })
-      .trim()
-      .min(2, 'Event name must be between 2 and 150 characters.')
-      .max(150, 'Event name must be between 2 and 150 characters.'),
-    venue: z
-      .string({
-        required_error: 'Venue is required.',
-        invalid_type_error: 'Venue must be a string.',
-      })
-      .trim()
-      .min(2, 'Venue must be between 2 and 200 characters.')
-      .max(200, 'Venue must be between 2 and 200 characters.'),
-    category: z
-      .string({
-        required_error: 'Category is required.',
-        invalid_type_error: 'Category must be a string.',
-      })
-      .trim()
-      .min(2, 'Category must be between 2 and 50 characters.')
-      .max(50, 'Category must be between 2 and 50 characters.'),
-    startsAt: startsAtSchema,
-    ticketPrice: ticketPriceSchema,
+    ...editableEventFields,
     seatsAvailable: seatsAvailableSchema,
   })
   .strict();
 
+export const updateEventSchema = z
+  .object(editableEventFields)
+  .partial()
+  .strict()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one editable event field must be provided.',
+  });
+
+export const eventIdParamsSchema = z
+  .object({
+    id: z.string().uuid('Event ID must be a valid UUID.'),
+  })
+  .strict();
+
 export type CreateEventInput = z.infer<typeof createEventSchema>;
+export type UpdateEventInput = z.infer<typeof updateEventSchema>;
+export type EventIdParams = z.infer<typeof eventIdParamsSchema>;
 
 const CALENDAR_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DECIMAL_QUERY_REGEX = /^\d{1,8}(?:\.\d{1,2})?$/;

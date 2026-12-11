@@ -3,12 +3,15 @@ import {
   createEvent,
   listEvents,
   searchEvents,
+  updateEvent,
 } from '../services/events.service';
 import { AppError, sendSuccess } from '../utils/app-error';
 import type {
   CreateEventInput,
+  EventIdParams,
   ListEventsQuery,
   SearchEventsQuery,
+  UpdateEventInput,
 } from '../validators/events.validator';
 
 export async function createEventHandler(
@@ -47,4 +50,13 @@ export async function searchEventsHandler(
     req.user.role,
   );
   sendSuccess(res, 200, 'Events retrieved successfully.', result);
+}
+
+export async function updateEventHandler(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const { id } = req.params as EventIdParams;
+  const event = await updateEvent(id, req.body as UpdateEventInput);
+  sendSuccess(res, 200, 'Event updated successfully.', { event });
 }
