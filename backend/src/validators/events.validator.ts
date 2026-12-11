@@ -1,0 +1,159 @@
+import { Prisma } from '@prisma/client';
+import { z } from 'zod';
+
+const MAX_PG_INT4 = 2_147_483_647;
+const MAX_DECIMAL_10_2 = 99_999_999.99;
+
+const ISO_8601_WITH_TZ_REGEX =
+  /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:([Zz])|([+-])(\d{2}):(\d{2}))$/;
+
+/**
+ * Validates that year/month/day represent a genuine calendar date without rollover.
+ */
+export function isValidCalendarDate(
+  year: number,
+  month: number,
+  day: number,
+): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+
+  const candidate = new Date(Date.UTC(year, month - 1, day));
+  return (
+    candidate.getUTCFullYear() === year &&
+    candidate.getUTCMonth() === month - 1 &&
+    candidate.getUTCDate() === day
+  );
+}
+
+/**
+ * Parses a strict ISO 8601 datetime string requiring an explicit timezone indicator (`Z` or `±HH:MM`).
+ */
+export function parseStrictIsoDateTimeWithTimezone(value: string): Date | null {
+  const match = ISO_8601_WITH_TZ_REGEX.exec(value);
+  if (!match) {
+    return null;
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+
+  if (!isValidCalendarDate(year, month, day)) {
+    return null;
+  }
+
+  if (hour > 23 || minute > 59 || second > 59) {
+    return null;
+  }
+
+  const tzSign = match[8];
+  if (tzSign) {
+    const offsetHours = Number(match[9]);
+    const offsetMinutes = Number(match[10]);
+    if (offsetHours > 23 || offsetMinutes > 59) {
+      return null;
+    }
+  }
+
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+
+  return parsed;
+}
+
+const startsAtSchema = z
+  .string({
+    required_error: 'Start date and time is required.',
+    invalid_type_error: 'Start date and time must be an ISO 8601 string.',
+  })
+  .superRefine((value, ctx) => {
+    if (!parseStrictIsoDateTimeWithTimezone(value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          'Start date and time must be a valid ISO 8601 datetime with an explicit timezone offset or Z.',
+      });
+    }
+  })
+  .transform((value) => parseStrictIsoDateTimeWithTimezone(value) as Date);
+
+const ticketPriceSchema = z
+  .number({
+    required_error: 'Ticket price is required.',
+    invalid_type_error: 'Ticket price must be a finite JSON number.',
+  })
+  .refine((value) => Number.isFinite(value), {
+    message: 'Ticket price must be a finite JSON number.',
+  })
+  .refine((value) => value >= 0, {
+    message: 'Ticket price must be greater than or equal to 0.',
+  })
+  .refine((value) => value <= MAX_DECIMAL_10_2, {
+    message: 'Ticket price exceeds the supported Decimal(10, 2) maximum.',
+  })
+  .refine((value) => /^\d+(?:\.\d{1,2})?$/.test(value.toString()), {
+    message: 'Ticket price must have at most two decimal places.',
+  })
+  .transform((value) => new Prisma.Decimal(value.toString()));
+
+const seatsAvailableSchema = z
+  .number({
+    required_error: 'Seats available is required.',
+    invalid_type_error: 'Seats available must be a whole JSON number.',
+  })
+  .int('Seats available must be a whole number.')
+  .min(0, 'Seats available must be greater than or equal to 0.')
+  .max(
+    MAX_PG_INT4,
+    'Seats available exceeds the supported integer column limit.',
+  );
+
+export const createEventSchema = z
+  .object({
+    eventCode: z
+      .string({
+        required_error: 'Event code is required.',
+        invalid_type_error: 'Event code must be a string.',
+      })
+      .trim()
+      .min(3, 'Event code must be between 3 and 30 characters.')
+      .max(30, 'Event code must be between 3 and 30 characters.')
+      .transform((value) => value.toUpperCase()),
+    name: z
+      .string({
+        required_error: 'Event name is required.',
+        invalid_type_error: 'Event name must be a string.',
+      })
+      .trim()
+      .min(2, 'Event name must be between 2 and 150 characters.')
+      .max(150, 'Event name must be between 2 and 150 characters.'),
+    venue: z
+      .string({
+        required_error: 'Venue is required.',
+        invalid_type_error: 'Venue must be a string.',
+      })
+      .trim()
+      .min(2, 'Venue must be between 2 and 200 characters.')
+      .max(200, 'Venue must be between 2 and 200 characters.'),
+    category: z
+      .string({
+        required_error: 'Category is required.',
+        invalid_type_error: 'Category must be a string.',
+      })
+      .trim()
+      .min(2, 'Category must be between 2 and 50 characters.')
+      .max(50, 'Category must be between 2 and 50 characters.'),
+    startsAt: startsAtSchema,
+    ticketPrice: ticketPriceSchema,
+    seatsAvailable: seatsAvailableSchema,
+  })
+  .strict();
+
+export type CreateEventInput = z.infer<typeof createEventSchema>;
