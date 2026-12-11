@@ -353,5 +353,27 @@ describe('Authentication Endpoints (Register and Login)', () => {
       expect(extraField.status).toBe(400);
       expect(extraField.body.error.code).toBe('VALIDATION_ERROR');
     });
+
+    it('rejects login passwords exceeding bcrypt 72 UTF-8 byte limit with 400 VALIDATION_ERROR', async () => {
+      const tooLongAsciiRes = await request(app)
+        .post('/api/auth/login')
+        .send({
+          email: 'user@example.com',
+          password: 'a'.repeat(73),
+        });
+
+      expect(tooLongAsciiRes.status).toBe(400);
+      expect(tooLongAsciiRes.body.error.code).toBe('VALIDATION_ERROR');
+
+      const tooLongUtf8Res = await request(app)
+        .post('/api/auth/login')
+        .send({
+          email: 'user@example.com',
+          password: 'é'.repeat(37), // 74 UTF-8 bytes
+        });
+
+      expect(tooLongUtf8Res.status).toBe(400);
+      expect(tooLongUtf8Res.body.error.code).toBe('VALIDATION_ERROR');
+    });
   });
 });
