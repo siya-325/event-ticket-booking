@@ -778,4 +778,236 @@ describe('Event Management Endpoints (Phase 3)', () => {
       expect(unchangedBooking?.totalPrice.toFixed(2)).toBe('1000.00');
     });
   });
+
+  describe('DELETE /api/events/:id', () => {
+    it('soft-deletes an upcoming event without bookings as ADMIN and excludes it from listing, search, historical access, updates, and code reuse', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'delete-success');
+      const event = await createEventRecord({
+        eventCode: 'EVT-DEL-OK',
+        name: 'Removable Concert',
+        startsAt: new Date('2027-05-01T18:00:00.000Z'),
+      });
+
+      const deleteRes = await request(app)
+        .delete(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${admin.token}`);
+
+      expect(deleteRes.status).toBe(200);
+      expect(deleteRes.body).toEqual({
+        success: true,
+        message: 'Event deleted successfully.',
+      });
+
+      const dbEvent = await prisma.event.findUnique({
+        where: { id: event.id },
+      });
+      expect(dbEvent).not.toBeNull();
+      expect(dbEvent?.deletedAt).toBeInstanceOf(Date);
+
+      const listRes = await request(app)
+        .get('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`);
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.data.events).toEqual([]);
+
+      const searchRes = await request(app)
+        .get('/api/events/search')
+        .query({ name: 'Removable' })
+        .set('Authorization', `Bearer ${admin.token}`);
+      expect(searchRes.status).toBe(200);
+      expect(searchRes.body.data.events).toEqual([]);
+
+      const historicalListRes = await request(app)
+        .get('/api/events')
+        .query({ includePast: 'true' })
+        .set('Authorization', `Bearer ${admin.token}`);
+      expect(historicalListRes.status).toBe(200);
+      expect(historicalListRes.body.data.events).toEqual([]);
+
+      const updateDeletedRes = await request(app)
+        .put(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ name: 'Cannot Update Deleted' });
+      expect(updateDeletedRes.status).toBe(404);
+      expect(updateDeletedRes.body.error.code).toBe('EVENT_NOT_FOUND');
+
+      const reuseCodeRes = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send(buildValidEventPayload({ eventCode: 'evt-del-ok' }));
+      expect(reuseCodeRes.status).toBe(409);
+      expect(reuseCodeRes.body.error.code).toBe('EVENT_CODE_ALREADY_EXISTS');
+    });
+
+    it('rejects unauthenticated and non-admin delete requests without modifying the event', async () => {
+      const user = await createUserFixture(Role.USER, 'delete-forbidden');
+      const event = await createEventRecord({ eventCode: 'EVT-DEL-AUTH' });
+
+      const unauthRes = await request(app).delete(`/api/events/${event.id}`);
+      expect(unauthRes.status).toBe(401);
+      expect(unauthRes.body.error.code).toBe('UNAUTHORIZED');
+
+      const userRes = await request(app)
+        .delete(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${user.token}`);
+      expect(userRes.status).toBe(403);
+      expect(userRes.body.error.code).toBe('FORBIDDEN');
+
+      const persisted = await prisma.event.findUnique({
+        where: { id: event.id },
+      });
+      expect(persisted?.deletedAt).toBeNull();
+    });
+
+    it('returns 400 VALIDATION_ERROR for invalid UUID and 404 EVENT_NOT_FOUND for nonexistent or already-deleted events', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'delete-not-found');
+      const alreadyDeleted = await createEventRecord({
+        eventCode: 'EVT-ALREADY-DEL',
+        deletedAt: new Date('2026-12-01T10:00:00.000Z'),
+      });
+
+      const badUuidRes = await request(app)
+        .delete('/api/events/not-a-uuid')
+        .set('Authorization', `Bearer ${admin.token}`);
+      expect(badUuidRes.status).toBe(400);
+      expect(badUuidRes.body.error.code).toBe('VALIDATION_ERROR');
+
+      const missingRes = await request(app)
+        .delete('/api/events/00000000-0000-4000-8000-000000000000')
+        .set('Authorization', `Bearer ${admin.token}`);
+      expect(missingRes.status).toBe(404);
+      expect(missingRes.body.error.code).toBe('EVENT_NOT_FOUND');
+
+      const repeatDeleteRes = await request(app)
+        .delete(`/api/events/${alreadyDeleted.id}`)
+        .set('Authorization', `Bearer ${admin.token}`);
+      expect(repeatDeleteRes.status).toBe(404);
+      expect(repeatDeleteRes.body.error.code).toBe('EVENT_NOT_FOUND');
+    });
+
+    it('rejects deletion of an upcoming event with confirmed bookings with 409 EVENT_HAS_ACTIVE_BOOKINGS and leaves records intact', async () => {
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: new Date('2026-12-12T12:00:00.000Z'),
+      });
+      const admin = await createUserFixture(Role.ADMIN, 'delete-active-adm');
+      const customer = await createUserFixture(Role.USER, 'delete-active-usr');
+
+      const upcomingEvent = await createEventRecord({
+        eventCode: 'EVT-CONFIRMED',
+        startsAt: new Date('2027-01-15T18:00:00.000Z'),
+      });
+      const booking = await createBookingRecord({
+        userId: customer.id,
+        eventId: upcomingEvent.id,
+        status: BookingStatus.CONFIRMED,
+      });
+
+      const response = await request(app)
+        .delete(`/api/events/${upcomingEvent.id}`)
+        .set('Authorization', `Bearer ${admin.token}`);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toEqual({
+        success: false,
+        error: {
+          code: 'EVENT_HAS_ACTIVE_BOOKINGS',
+          message: expect.stringMatching(/confirmed bookings/i),
+        },
+      });
+
+      const persistedEvent = await prisma.event.findUnique({
+        where: { id: upcomingEvent.id },
+      });
+      expect(persistedEvent?.deletedAt).toBeNull();
+
+      const persistedBooking = await prisma.booking.findUnique({
+        where: { id: booking.id },
+      });
+      expect(persistedBooking?.status).toBe(BookingStatus.CONFIRMED);
+    });
+
+    it('allows deletion of an upcoming event with only cancelled bookings and preserves booking records', async () => {
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: new Date('2026-12-12T12:00:00.000Z'),
+      });
+      const admin = await createUserFixture(Role.ADMIN, 'delete-cancelled-adm');
+      const customer = await createUserFixture(
+        Role.USER,
+        'delete-cancelled-usr',
+      );
+
+      const upcomingEvent = await createEventRecord({
+        eventCode: 'EVT-CANCELLED-ONLY',
+        startsAt: new Date('2027-01-20T18:00:00.000Z'),
+      });
+      const booking = await createBookingRecord({
+        userId: customer.id,
+        eventId: upcomingEvent.id,
+        status: BookingStatus.CANCELLED,
+      });
+
+      const response = await request(app)
+        .delete(`/api/events/${upcomingEvent.id}`)
+        .set('Authorization', `Bearer ${admin.token}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({
+        success: true,
+        message: 'Event deleted successfully.',
+      });
+
+      const deletedEvent = await prisma.event.findUnique({
+        where: { id: upcomingEvent.id },
+      });
+      expect(deletedEvent?.deletedAt).toBeInstanceOf(Date);
+
+      const preservedBooking = await prisma.booking.findUnique({
+        where: { id: booking.id },
+      });
+      expect(preservedBooking).not.toBeNull();
+      expect(preservedBooking?.status).toBe(BookingStatus.CANCELLED);
+    });
+
+    it('allows soft deletion of a past event with historical confirmed bookings and preserves historical bookings', async () => {
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: new Date('2026-12-12T12:00:00.000Z'),
+      });
+      const admin = await createUserFixture(Role.ADMIN, 'delete-past-adm');
+      const customer = await createUserFixture(Role.USER, 'delete-past-usr');
+
+      const pastEvent = await createEventRecord({
+        eventCode: 'EVT-PAST-BOOKED',
+        startsAt: new Date('2026-12-01T18:00:00.000Z'),
+      });
+      const booking = await createBookingRecord({
+        userId: customer.id,
+        eventId: pastEvent.id,
+        status: BookingStatus.CONFIRMED,
+      });
+
+      const response = await request(app)
+        .delete(`/api/events/${pastEvent.id}`)
+        .set('Authorization', `Bearer ${admin.token}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({
+        success: true,
+        message: 'Event deleted successfully.',
+      });
+
+      const deletedEvent = await prisma.event.findUnique({
+        where: { id: pastEvent.id },
+      });
+      expect(deletedEvent?.deletedAt).toBeInstanceOf(Date);
+
+      const preservedBooking = await prisma.booking.findUnique({
+        where: { id: booking.id },
+      });
+      expect(preservedBooking).not.toBeNull();
+      expect(preservedBooking?.status).toBe(BookingStatus.CONFIRMED);
+    });
+  });
 });
