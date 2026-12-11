@@ -1,5 +1,10 @@
 import { Router } from 'express';
-import { login, register } from '../controllers/auth.controller';
+import {
+  getCurrentUser,
+  login,
+  register,
+} from '../controllers/auth.controller';
+import { authenticate } from '../middleware/auth.middleware';
 import { validateBody } from '../middleware/validate.middleware';
 import { asyncHandler } from '../utils/async-handler';
 import { loginSchema, registerSchema } from '../validators/auth.validator';
@@ -12,5 +17,6 @@ authRouter.post(
   asyncHandler(register),
 );
 authRouter.post('/login', validateBody(loginSchema), asyncHandler(login));
+authRouter.get('/me', authenticate, getCurrentUser);
 
 export default authRouter;

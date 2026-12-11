@@ -3,20 +3,16 @@ import bcrypt from 'bcrypt';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import app from '../src/app';
 import { getJwtConfig } from '../src/config/env';
 import { verifyTestDatabaseSafety } from '../src/lib/db-safety';
 import { prisma } from '../src/lib/prisma';
-import { authenticate, requireAdmin } from '../src/middleware/auth.middleware';
+import {
+  authenticate,
+  createAuthenticateMiddleware,
+  requireAdmin,
+} from '../src/middleware/auth.middleware';
 import { errorHandler } from '../src/middleware/error.middleware';
 import { signAccessToken } from '../src/utils/jwt';
 import { cleanTestDatabase } from './helpers/test-db';
@@ -27,12 +23,10 @@ describe('Auth Middleware and GET /api/auth/me', () => {
   });
 
   beforeEach(async () => {
-    vi.restoreAllMocks();
     await cleanTestDatabase();
   });
 
   afterAll(async () => {
-    vi.restoreAllMocks();
     await cleanTestDatabase();
     await prisma.$disconnect();
   });
@@ -173,12 +167,18 @@ describe('Auth Middleware and GET /api/auth/me', () => {
 
     it('treats unexpected database errors during authentication as 500 server errors rather than 401', async () => {
       const token = signAccessToken('550e8400-e29b-41d4-a716-446655440000');
-      vi.spyOn(prisma.user, 'findUnique').mockRejectedValueOnce(
-        new Error('Connection terminated unexpectedly'),
-      );
+      const failingAuthenticate = createAuthenticateMiddleware(async () => {
+        throw new Error('Connection terminated unexpectedly');
+      });
 
-      const res = await request(app)
-        .get('/api/auth/me')
+      const testApp = express();
+      testApp.get('/protected', failingAuthenticate, (_req, res) => {
+        res.status(200).json({ ok: true });
+      });
+      testApp.use(errorHandler);
+
+      const res = await request(testApp)
+        .get('/protected')
         .set('Authorization', `Bearer ${token}`);
 
       expect(res.status).toBe(500);
