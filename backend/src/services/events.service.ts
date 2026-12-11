@@ -65,6 +65,16 @@ function invalidFutureDateError(): AppError {
   );
 }
 
+function rethrowEventPersistenceError(error: unknown): never {
+  if (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2002'
+  ) {
+    throw duplicateEventCodeError();
+  }
+  throw error;
+}
+
 /**
  * Creates a new event after verifying future start time and event code uniqueness.
  */
@@ -99,13 +109,7 @@ export async function createEvent(
 
     return serializeEvent(created);
   } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === 'P2002'
-    ) {
-      throw duplicateEventCodeError();
-    }
-    throw error;
+    rethrowEventPersistenceError(error);
   }
 }
 
@@ -285,13 +289,7 @@ export async function updateEvent(
 
       return serializeEvent(updated);
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        throw duplicateEventCodeError();
-      }
-      throw error;
+      rethrowEventPersistenceError(error);
     }
   });
 }
