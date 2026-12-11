@@ -1,4 +1,4 @@
-import { Prisma, Role } from '@prisma/client';
+import { BookingStatus, Prisma, Role } from '@prisma/client';
 import request from 'supertest';
 import {
   afterAll,
@@ -54,6 +54,57 @@ function buildValidEventPayload(
     seatsAvailable: 150,
     ...overrides,
   };
+}
+
+async function createEventRecord(
+  overrides: Partial<{
+    eventCode: string;
+    name: string;
+    venue: string;
+    category: string;
+    startsAt: Date;
+    ticketPrice: string;
+    seatsAvailable: number;
+    deletedAt: Date | null;
+  }> = {},
+) {
+  return prisma.event.create({
+    data: {
+      eventCode: overrides.eventCode ?? 'EVT-BASE',
+      name: overrides.name ?? 'Original Event Name',
+      venue: overrides.venue ?? 'Original Venue',
+      category: overrides.category ?? 'Concert',
+      startsAt: overrides.startsAt ?? new Date('2027-03-10T18:00:00.000Z'),
+      ticketPrice: new Prisma.Decimal(overrides.ticketPrice ?? '500.00'),
+      seatsAvailable: overrides.seatsAvailable ?? 100,
+      deletedAt: overrides.deletedAt ?? null,
+    },
+  });
+}
+
+async function createBookingRecord(options: {
+  userId: string;
+  eventId: string;
+  tickets?: number;
+  unitPrice?: string;
+  status?: BookingStatus;
+}) {
+  const tickets = options.tickets ?? 2;
+  const unitPrice = new Prisma.Decimal(options.unitPrice ?? '500.00');
+  const totalPrice = unitPrice.mul(tickets);
+
+  return prisma.booking.create({
+    data: {
+      userId: options.userId,
+      eventId: options.eventId,
+      tickets,
+      unitPrice,
+      totalPrice,
+      status: options.status ?? BookingStatus.CONFIRMED,
+      cancelledAt:
+        options.status === BookingStatus.CANCELLED ? new Date() : null,
+    },
+  });
 }
 
 describe('Event Management Endpoints (Phase 3)', () => {
@@ -434,6 +485,297 @@ describe('Event Management Endpoints (Phase 3)', () => {
 
       expect(wholePriceRes.status).toBe(201);
       expect(wholePriceRes.body.data.event.ticketPrice).toBe('500.00');
+    });
+  });
+
+  describe('PUT /api/events/:id', () => {
+    it('partially updates an event as ADMIN while preserving unspecified fields', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'update-partial');
+      const existing = await createEventRecord({
+        eventCode: 'EVT-UPD-1',
+        name: 'Ahmedabad Music Festival',
+        venue: 'Riverfront Event Centre, Ahmedabad',
+        category: 'Concert',
+        startsAt: new Date('2027-02-20T12:30:00.000Z'),
+        ticketPrice: '999.50',
+        seatsAvailable: 150,
+      });
+
+      const response = await request(app)
+        .put(`/api/events/${existing.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({
+          name: '  Ahmedabad Music Festival — Special Edition  ',
+          ticketPrice: 1299.0,
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({
+        success: true,
+        message: 'Event updated successfully.',
+        data: {
+          event: {
+            id: existing.id,
+            eventCode: 'EVT-UPD-1',
+            name: 'Ahmedabad Music Festival — Special Edition',
+            venue: 'Riverfront Event Centre, Ahmedabad',
+            category: 'Concert',
+            startsAt: '2027-02-20T12:30:00.000Z',
+            ticketPrice: '1299.00',
+            seatsAvailable: 150,
+            createdAt: existing.createdAt.toISOString(),
+            updatedAt: expect.any(String),
+            deletedAt: null,
+          },
+        },
+      });
+    });
+
+    it('rejects unauthenticated and non-admin update requests while leaving the event unchanged', async () => {
+      const user = await createUserFixture(Role.USER, 'update-forbidden');
+      const existing = await createEventRecord({ eventCode: 'EVT-AUTH-UPD' });
+
+      const unauthRes = await request(app)
+        .put(`/api/events/${existing.id}`)
+        .send({ name: 'Hacked Name' });
+      expect(unauthRes.status).toBe(401);
+      expect(unauthRes.body.error.code).toBe('UNAUTHORIZED');
+
+      const userRes = await request(app)
+        .put(`/api/events/${existing.id}`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ name: 'Hacked Name' });
+      expect(userRes.status).toBe(403);
+      expect(userRes.body.error.code).toBe('FORBIDDEN');
+
+      const unchanged = await prisma.event.findUnique({
+        where: { id: existing.id },
+      });
+      expect(unchanged?.name).toBe('Original Event Name');
+    });
+
+    it('returns 400 VALIDATION_ERROR for invalid UUID and 404 EVENT_NOT_FOUND for nonexistent or soft-deleted events', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'update-not-found');
+      const softDeleted = await createEventRecord({
+        eventCode: 'EVT-DEL-UPD',
+        deletedAt: new Date('2026-12-01T10:00:00.000Z'),
+      });
+
+      const badUuidRes = await request(app)
+        .put('/api/events/not-a-uuid')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ name: 'Updated Name' });
+      expect(badUuidRes.status).toBe(400);
+      expect(badUuidRes.body.error.code).toBe('VALIDATION_ERROR');
+
+      const missingRes = await request(app)
+        .put('/api/events/00000000-0000-4000-8000-000000000000')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ name: 'Updated Name' });
+      expect(missingRes.status).toBe(404);
+      expect(missingRes.body.error.code).toBe('EVENT_NOT_FOUND');
+
+      const deletedRes = await request(app)
+        .put(`/api/events/${softDeleted.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ name: 'Updated Name' });
+      expect(deletedRes.status).toBe(404);
+      expect(deletedRes.body.error.code).toBe('EVENT_NOT_FOUND');
+    });
+
+    it('rejects empty updates, unsupported fields, direct seatsAvailable edits, and invalid ticketPrice without mutating the event', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'update-invalid-body');
+      const existing = await createEventRecord({
+        eventCode: 'EVT-VALID-1',
+        ticketPrice: '500.00',
+        seatsAvailable: 100,
+      });
+
+      const invalidPayloads: Array<Record<string, unknown>> = [
+        {},
+        { seatsAvailable: 200 },
+        { id: '00000000-0000-4000-8000-000000000001' },
+        { deletedAt: null },
+        { unknownField: 'bad' },
+        { ticketPrice: -10 },
+        { ticketPrice: 12.345 },
+        { ticketPrice: 100000000 },
+        { ticketPrice: '500.00' },
+      ];
+
+      for (const payload of invalidPayloads) {
+        const res = await request(app)
+          .put(`/api/events/${existing.id}`)
+          .set('Authorization', `Bearer ${admin.token}`)
+          .send(payload);
+
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      }
+
+      const persisted = await prisma.event.findUnique({
+        where: { id: existing.id },
+      });
+      expect(persisted?.seatsAvailable).toBe(100);
+      expect(persisted?.ticketPrice.toFixed(2)).toBe('500.00');
+    });
+
+    it('allows retaining existing eventCode and rejects duplicate eventCodes (including case-insensitive and soft-deleted)', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'update-code');
+      const target = await createEventRecord({ eventCode: 'EVT-TARGET' });
+      await createEventRecord({ eventCode: 'EVT-OTHER' });
+      await createEventRecord({
+        eventCode: 'EVT-SOFT-OTHER',
+        deletedAt: new Date('2026-12-01T00:00:00.000Z'),
+      });
+
+      const retainRes = await request(app)
+        .put(`/api/events/${target.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ eventCode: '  evt-target  ', name: 'Renamed Target' });
+      expect(retainRes.status).toBe(200);
+      expect(retainRes.body.data.event.eventCode).toBe('EVT-TARGET');
+      expect(retainRes.body.data.event.name).toBe('Renamed Target');
+
+      const dupActiveRes = await request(app)
+        .put(`/api/events/${target.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ eventCode: 'evt-other' });
+      expect(dupActiveRes.status).toBe(409);
+      expect(dupActiveRes.body.error.code).toBe('EVENT_CODE_ALREADY_EXISTS');
+
+      const dupSoftDeletedRes = await request(app)
+        .put(`/api/events/${target.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ eventCode: 'evt-soft-other' });
+      expect(dupSoftDeletedRes.status).toBe(409);
+      expect(dupSoftDeletedRes.body.error.code).toBe(
+        'EVENT_CODE_ALREADY_EXISTS',
+      );
+
+      const persisted = await prisma.event.findUnique({
+        where: { id: target.id },
+      });
+      expect(persisted?.eventCode).toBe('EVT-TARGET');
+    });
+
+    it('enforces rescheduling rules for upcoming and past events', async () => {
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: new Date('2026-12-12T12:00:00.000Z'),
+      });
+      const admin = await createUserFixture(Role.ADMIN, 'update-dates');
+
+      const upcoming = await createEventRecord({
+        eventCode: 'EVT-UP-DATE',
+        startsAt: new Date('2027-01-10T10:00:00.000Z'),
+      });
+
+      const rescheduleFutureRes = await request(app)
+        .put(`/api/events/${upcoming.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ startsAt: '2027-02-10T18:00:00+05:30' });
+      expect(rescheduleFutureRes.status).toBe(200);
+      expect(rescheduleFutureRes.body.data.event.startsAt).toBe(
+        '2027-02-10T12:30:00.000Z',
+      );
+
+      const reschedulePastRes = await request(app)
+        .put(`/api/events/${upcoming.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ startsAt: '2026-12-11T10:00:00.000Z' });
+      expect(reschedulePastRes.status).toBe(400);
+      expect(reschedulePastRes.body.error.code).toBe('INVALID_EVENT_DATE');
+
+      const rescheduleElapsedTodayRes = await request(app)
+        .put(`/api/events/${upcoming.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ startsAt: '2026-12-12T11:59:59.000Z' });
+      expect(rescheduleElapsedTodayRes.status).toBe(400);
+      expect(rescheduleElapsedTodayRes.body.error.code).toBe(
+        'INVALID_EVENT_DATE',
+      );
+
+      const pastEvent = await createEventRecord({
+        eventCode: 'EVT-PAST-UPD',
+        startsAt: new Date('2026-12-01T12:30:00.000Z'),
+      });
+
+      const pastDescriptiveRes = await request(app)
+        .put(`/api/events/${pastEvent.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ name: 'Past Event Renamed', venue: 'New Archive Hall' });
+      expect(pastDescriptiveRes.status).toBe(200);
+      expect(pastDescriptiveRes.body.data.event.name).toBe(
+        'Past Event Renamed',
+      );
+      expect(pastDescriptiveRes.body.data.event.startsAt).toBe(
+        '2026-12-01T12:30:00.000Z',
+      );
+
+      const pastUnchangedStartRes = await request(app)
+        .put(`/api/events/${pastEvent.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({
+          startsAt: '2026-12-01T18:00:00+05:30',
+          venue: 'Updated Venue With Unchanged Start',
+        });
+      expect(pastUnchangedStartRes.status).toBe(200);
+      expect(pastUnchangedStartRes.body.data.event.venue).toBe(
+        'Updated Venue With Unchanged Start',
+      );
+
+      const pastRescheduleFutureRes = await request(app)
+        .put(`/api/events/${pastEvent.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ startsAt: '2027-04-01T10:00:00.000Z' });
+      expect(pastRescheduleFutureRes.status).toBe(200);
+      expect(pastRescheduleFutureRes.body.data.event.startsAt).toBe(
+        '2027-04-01T10:00:00.000Z',
+      );
+    });
+
+    it('allows future rescheduling and price updates with confirmed bookings without altering booking quantities, statuses, or prices', async () => {
+      const admin = await createUserFixture(Role.ADMIN, 'update-bookings-adm');
+      const customer = await createUserFixture(
+        Role.USER,
+        'update-bookings-usr',
+      );
+
+      const event = await createEventRecord({
+        eventCode: 'EVT-BOOKED',
+        startsAt: new Date('2027-03-01T10:00:00.000Z'),
+        ticketPrice: '500.00',
+      });
+      const booking = await createBookingRecord({
+        userId: customer.id,
+        eventId: event.id,
+        tickets: 2,
+        unitPrice: '500.00',
+        status: BookingStatus.CONFIRMED,
+      });
+
+      const response = await request(app)
+        .put(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({
+          startsAt: '2027-04-01T10:00:00.000Z',
+          ticketPrice: 750.0,
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.event.ticketPrice).toBe('750.00');
+      expect(response.body.data.event.startsAt).toBe(
+        '2027-04-01T10:00:00.000Z',
+      );
+
+      const unchangedBooking = await prisma.booking.findUnique({
+        where: { id: booking.id },
+      });
+      expect(unchangedBooking?.tickets).toBe(2);
+      expect(unchangedBooking?.status).toBe(BookingStatus.CONFIRMED);
+      expect(unchangedBooking?.unitPrice.toFixed(2)).toBe('500.00');
+      expect(unchangedBooking?.totalPrice.toFixed(2)).toBe('1000.00');
     });
   });
 });
