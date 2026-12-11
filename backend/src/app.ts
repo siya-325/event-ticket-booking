@@ -1,5 +1,16 @@
 import cors from 'cors';
-import express, { Request, Response } from 'express';
+import dotenv from 'dotenv';
+import express, { type Request, type Response } from 'express';
+import { getJwtConfig } from './config/env';
+import { errorHandler, notFoundHandler } from './middleware/error.middleware';
+import authRouter from './routes/auth.routes';
+
+if (process.env.NODE_ENV !== 'test') {
+  dotenv.config();
+}
+
+// Validate required JWT configuration before accepting application requests.
+getJwtConfig();
 
 const app = express();
 
@@ -17,5 +28,10 @@ app.get('/api/health', (_req: Request, res: Response) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+app.use('/api/auth', authRouter);
+
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 export default app;
