@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import {
   createEvent,
+  deleteEvent,
   listEvents,
   searchEvents,
   updateEvent,
@@ -59,4 +60,16 @@ export async function updateEventHandler(
   const { id } = req.params as EventIdParams;
   const event = await updateEvent(id, req.body as UpdateEventInput);
   sendSuccess(res, 200, 'Event updated successfully.', { event });
+}
+
+export async function deleteEventHandler(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const { id } = req.params as EventIdParams;
+  await deleteEvent(id);
+  res.status(200).json({
+    success: true,
+    message: 'Event deleted successfully.',
+  });
 }

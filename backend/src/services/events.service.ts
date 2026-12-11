@@ -1,4 +1,4 @@
-import { Prisma, Role, type Event } from '@prisma/client';
+import { BookingStatus, Prisma, Role, type Event } from '@prisma/client';
 import { lockEventRowForUpdate } from '../lib/event-lock';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../utils/app-error';
@@ -213,6 +213,26 @@ export async function searchEvents(
   return queryEvents(query, userRole);
 }
 
+async function loadLockedActiveEvent(
+  tx: Prisma.TransactionClient,
+  eventId: string,
+): Promise<Event> {
+  const locked = await lockEventRowForUpdate(tx, eventId);
+  if (!locked) {
+    throw eventNotFoundError();
+  }
+
+  const existing = await tx.event.findUnique({
+    where: { id: eventId },
+  });
+
+  if (!existing || existing.deletedAt !== null) {
+    throw eventNotFoundError();
+  }
+
+  return existing;
+}
+
 /**
  * Partially updates an existing non-deleted event under a PostgreSQL FOR UPDATE row lock.
  */
@@ -221,19 +241,7 @@ export async function updateEvent(
   input: UpdateEventInput,
 ): Promise<SerializedEvent> {
   return prisma.$transaction(async (tx) => {
-    const locked = await lockEventRowForUpdate(tx, eventId);
-    if (!locked) {
-      throw eventNotFoundError();
-    }
-
-    const existing = await tx.event.findUnique({
-      where: { id: eventId },
-    });
-
-    if (!existing || existing.deletedAt !== null) {
-      throw eventNotFoundError();
-    }
-
+    const existing = await loadLockedActiveEvent(tx, eventId);
     const now = new Date();
 
     if (input.startsAt !== undefined) {
@@ -285,5 +293,39 @@ export async function updateEvent(
       }
       throw error;
     }
+  });
+}
+
+/**
+ * Soft-deletes an existing non-deleted event under a PostgreSQL FOR UPDATE row lock.
+ */
+export async function deleteEvent(eventId: string): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const existing = await loadLockedActiveEvent(tx, eventId);
+    const now = new Date();
+    const isUpcoming = existing.startsAt.getTime() > now.getTime();
+
+    if (isUpcoming) {
+      const confirmedBooking = await tx.booking.findFirst({
+        where: {
+          eventId,
+          status: BookingStatus.CONFIRMED,
+        },
+        select: { id: true },
+      });
+
+      if (confirmedBooking) {
+        throw new AppError(
+          409,
+          'EVENT_HAS_ACTIVE_BOOKINGS',
+          'Event cannot be deleted because confirmed bookings exist.',
+        );
+      }
+    }
+
+    await tx.event.update({
+      where: { id: eventId },
+      data: { deletedAt: now },
+    });
   });
 }

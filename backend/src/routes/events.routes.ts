@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   createEventHandler,
+  deleteEventHandler,
   listEventsHandler,
   searchEventsHandler,
   updateEventHandler,
@@ -49,6 +50,13 @@ eventsRouter.put(
   validateParams(eventIdParamsSchema),
   validateBody(updateEventSchema),
   asyncHandler(updateEventHandler),
+);
+
+eventsRouter.delete(
+  '/:id',
+  requireAdmin,
+  validateParams(eventIdParamsSchema),
+  asyncHandler(deleteEventHandler),
 );
 
 export default eventsRouter;
