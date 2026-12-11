@@ -185,6 +185,77 @@ All authentication endpoints return a consistent JSON envelope (`{ success: true
 - **Token Storage (`sessionStorage` + Bearer Header):** In the upcoming frontend phase, JWT access tokens will be stored in browser `sessionStorage` and sent in the `Authorization: Bearer <token>` header. Compared to `localStorage`, `sessionStorage` limits token persistence to the active browser tab/session; compared to `HttpOnly` cookies, it keeps the API stateless and avoids CSRF complexity for this assessment, with the trade-off that JavaScript-accessible storage relies on XSS hygiene.
 - **XSS Baseline Scope:** The frontend will rely on React's default JSX escaping and avoid unsafe HTML injection (`dangerouslySetInnerHTML`). Comprehensive browser security hardening (CSP, `HttpOnly` cookie sessions, token blacklists, and refresh token rotation) is intentionally outside the assessment scope.
 
+## Event Management & Search API
+
+All `/api/events` endpoints require a valid `Authorization: Bearer <token>` header (`authenticate` middleware). Administrative mutations and historical queries additionally enforce the `ADMIN` role on the backend (`requireAdmin` middleware).
+
+### Implemented Endpoints
+
+| Method | Endpoint | Authorization | Description |
+|---|---|---|---|
+| `POST` | `/api/events` | `ADMIN` only | Create a new upcoming event (returns HTTP `201`) |
+| `GET` | `/api/events` | `USER` or `ADMIN` | List upcoming non-deleted events sorted by `startsAt` asc, `id` asc |
+| `GET` | `/api/events/search` | `USER` or `ADMIN` | Search and filter non-deleted events using `AND` semantics |
+| `PUT` | `/api/events/:id` | `ADMIN` only | Partially update an existing non-deleted event |
+| `DELETE` | `/api/events/:id` | `ADMIN` only | Soft-delete an event via `deletedAt` |
+
+### Event Creation (`POST /api/events`)
+
+Example request body:
+
+```json
+{
+  "eventCode": "EVT-009",
+  "name": "Ahmedabad Music Festival",
+  "venue": "Riverfront Event Centre, Ahmedabad",
+  "category": "Concert",
+  "startsAt": "2027-02-20T18:00:00+05:30",
+  "ticketPrice": 999.50,
+  "seatsAvailable": 150
+}
+```
+
+- **Event Code Normalization & Uniqueness:** `eventCode` values are trimmed and uppercased before persistence (e.g., `evt-009` → `EVT-009`) and must remain unique across all events, including soft-deleted records (`409 EVENT_CODE_ALREADY_EXISTS`).
+- **Monetary & Free Event Support:** `ticketPrice` accepts non-negative finite JSON numbers up to `Decimal(10, 2)` (including `0` for free events) and is consistently serialized as a two-decimal string (e.g., `"999.50"`, `"0.00"`).
+- **Sold-Out Visibility:** Upcoming events with `seatsAvailable: 0` can be created and remain visible in listing and search results so clients can display a sold-out state.
+- **Start Time Rules:** `startsAt` requires an ISO 8601 datetime with an explicit timezone (`Z` or `±HH:MM`) strictly in the future (`400 INVALID_EVENT_DATE` otherwise), and all API responses serialize timestamps in ISO 8601 UTC.
+
+### Listing & Search (`GET /api/events` and `GET /api/events/search`)
+
+- **Default Visibility:** By default, both endpoints return only non-deleted upcoming events (`startsAt > now`) sorted deterministically by `startsAt` ascending, then `id` ascending, with `{ events, total }`. Pagination is intentionally omitted for this assessment scope (a potential future improvement).
+- **Supported Search Parameters (`GET /api/events/search`):**
+  - `name` — Case-insensitive partial match (literal matching; SQL `LIKE` wildcards `%`, `_`, and `\` are escaped).
+  - `venue` — Case-insensitive partial match (literal matching).
+  - `category` — Case-insensitive exact match (literal matching).
+  - `startDate` — Inclusive lower boundary (`YYYY-MM-DD` UTC calendar date or timezone-aware ISO 8601 timestamp).
+  - `endDate` — Inclusive ending boundary (`YYYY-MM-DD` UTC calendar date or inclusive timezone-aware ISO 8601 timestamp). Cannot be combined with `endBefore`.
+  - `endBefore` — Exclusive upper timestamp boundary (timezone-aware ISO 8601 timestamp). Cannot be combined with `endDate`.
+  - `minPrice`, `maxPrice` — Inclusive non-negative `Decimal(10, 2)` price bounds (`0` supported).
+  - `includePast` — Optional boolean (`"true"` or `"false"`). Only `ADMIN` users may request `includePast=true` (`403 FORBIDDEN` for regular users); when enabled, past and upcoming non-deleted events are returned while still respecting supplied search filters and excluding soft-deleted events.
+- **Combined Filters:** All supplied search parameters are combined with `AND` logic.
+- **Date Range & Timezone Strategy:**
+  - Date-only `YYYY-MM-DD` inputs are interpreted as UTC calendar dates: `startDate=YYYY-MM-DD` maps to `>= YYYY-MM-DDT00:00:00.000Z`, and `endDate=YYYY-MM-DD` maps to `< (YYYY-MM-DD + 1 day)T00:00:00.000Z` (exclusive next-day midnight) so the entire selected ending day is included without `23:59:59` precision gaps.
+  - For the planned frontend, local calendar date filters will convert the start date's local midnight into UTC (`startDate`) and the day following the end date's local midnight into UTC (`endBefore`), allowing the backend to compare absolute timestamps cleanly across timezones.
+  - Unless an administrator passes `includePast=true`, supplied date ranges never override the default `startsAt > now` upcoming-only filter.
+
+### Partial Updates (`PUT /api/events/:id`)
+
+- **Intentional Partial `PUT` Semantics:** Although `PUT` often denotes full replacement, `PUT /api/events/:id` intentionally accepts partial updates containing one or more editable fields (`eventCode`, `name`, `venue`, `category`, `startsAt`, `ticketPrice`) and preserves unspecified fields.
+- **Seat Inventory Restriction:** `seatsAvailable` is rejected on `PUT /api/events/:id`. Dedicated seat additions are planned for Phase 4 via `POST /api/events/:id/add-seats`.
+- **Rescheduling & Past Event Rules:** Changing `startsAt` to a new timestamp requires a strictly future time (`400 INVALID_EVENT_DATE`), while editing descriptive fields (or submitting an unchanged `startsAt`) on a past event is permitted. Rescheduling an event with existing confirmed bookings is allowed without altering booking quantities or statuses.
+- **Price Isolation:** Updating `ticketPrice` affects only future bookings; existing booking `unitPrice` and `totalPrice` snapshots remain unchanged.
+
+### Soft Deletion (`DELETE /api/events/:id`)
+
+- Sets `deletedAt` to the current timestamp without physically deleting the event or any historical booking records.
+- Soft-deleted events are excluded from normal listing, search, and `includePast=true` administrator queries, cannot be updated or deleted again (`404 EVENT_NOT_FOUND`), and retain their `eventCode` reservation so deleted codes cannot be reused.
+- Deleting an upcoming event with `CONFIRMED` bookings is rejected with `409 EVENT_HAS_ACTIVE_BOOKINGS`. Upcoming events with only `CANCELLED` bookings and past events with historical bookings can be soft-deleted while keeping booking records intact.
+
+### Transaction & Concurrency Strategy
+
+- `PUT /api/events/:id` and `DELETE /api/events/:id` run inside `prisma.$transaction` and acquire a PostgreSQL row-level `SELECT ... FOR UPDATE` lock on the `events` row (`backend/src/lib/event-lock.ts`) before validating state, checking active bookings, or applying mutations.
+- **Planned Phase 4 Alignment:** Upcoming Phase 4 booking (`POST /api/bookings`), cancellation, and seat-addition (`POST /api/events/:id/add-seats`) operations will acquire the same `events` row lock before reading or modifying `Booking` records to maintain a consistent locking order.
+
 ## My AI Usage
 
 _To be updated as development progresses._
