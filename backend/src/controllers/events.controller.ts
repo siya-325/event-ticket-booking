@@ -1,7 +1,15 @@
 import type { Request, Response } from 'express';
-import { createEvent } from '../services/events.service';
-import { sendSuccess } from '../utils/app-error';
-import type { CreateEventInput } from '../validators/events.validator';
+import {
+  createEvent,
+  listEvents,
+  searchEvents,
+} from '../services/events.service';
+import { AppError, sendSuccess } from '../utils/app-error';
+import type {
+  CreateEventInput,
+  ListEventsQuery,
+  SearchEventsQuery,
+} from '../validators/events.validator';
 
 export async function createEventHandler(
   req: Request,
@@ -9,4 +17,34 @@ export async function createEventHandler(
 ): Promise<void> {
   const event = await createEvent(req.body as CreateEventInput);
   sendSuccess(res, 201, 'Event created successfully.', { event });
+}
+
+export async function listEventsHandler(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  if (!req.user) {
+    throw new AppError(401, 'UNAUTHORIZED', 'Authentication is required.');
+  }
+
+  const result = await listEvents(
+    req.query as unknown as ListEventsQuery,
+    req.user.role,
+  );
+  sendSuccess(res, 200, 'Events retrieved successfully.', result);
+}
+
+export async function searchEventsHandler(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  if (!req.user) {
+    throw new AppError(401, 'UNAUTHORIZED', 'Authentication is required.');
+  }
+
+  const result = await searchEvents(
+    req.query as unknown as SearchEventsQuery,
+    req.user.role,
+  );
+  sendSuccess(res, 200, 'Events retrieved successfully.', result);
 }

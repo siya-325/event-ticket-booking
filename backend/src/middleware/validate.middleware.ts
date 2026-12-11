@@ -42,3 +42,26 @@ export function validateBody<T extends ZodTypeAny>(schema: T): RequestHandler {
     next();
   };
 }
+
+/**
+ * Validates `req.query` against a Zod schema and replaces it with parsed output.
+ */
+export function validateQuery<T extends ZodTypeAny>(schema: T): RequestHandler {
+  return (req, _res, next) => {
+    const parsed = schema.safeParse(req.query);
+    if (!parsed.success) {
+      next(
+        new AppError(
+          400,
+          'VALIDATION_ERROR',
+          'Query validation failed.',
+          formatZodErrorDetails(parsed.error),
+        ),
+      );
+      return;
+    }
+
+    req.query = parsed.data as typeof req.query;
+    next();
+  };
+}

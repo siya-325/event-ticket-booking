@@ -1,7 +1,11 @@
-import { Prisma, type Event } from '@prisma/client';
+import { Prisma, Role, type Event } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../utils/app-error';
-import type { CreateEventInput } from '../validators/events.validator';
+import type {
+  CreateEventInput,
+  ListEventsQuery,
+  SearchEventsQuery,
+} from '../validators/events.validator';
 
 export interface SerializedEvent {
   id: string;
@@ -97,4 +101,108 @@ export async function createEvent(
     }
     throw error;
   }
+}
+
+export interface EventListResult {
+  events: SerializedEvent[];
+  total: number;
+}
+
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
+async function queryEvents(
+  filters: Partial<SearchEventsQuery> & { includePast: boolean },
+  userRole: Role,
+): Promise<EventListResult> {
+  if (filters.includePast && userRole !== Role.ADMIN) {
+    throw new AppError(
+      403,
+      'FORBIDDEN',
+      'Only administrators can view past events.',
+    );
+  }
+
+  const now = new Date();
+  const andConditions: Prisma.EventWhereInput[] = [{ deletedAt: null }];
+
+  if (!filters.includePast) {
+    andConditions.push({ startsAt: { gt: now } });
+  }
+
+  if (filters.name !== undefined) {
+    andConditions.push({
+      name: { contains: escapeLikePattern(filters.name), mode: 'insensitive' },
+    });
+  }
+
+  if (filters.venue !== undefined) {
+    andConditions.push({
+      venue: {
+        contains: escapeLikePattern(filters.venue),
+        mode: 'insensitive',
+      },
+    });
+  }
+
+  if (filters.category !== undefined) {
+    andConditions.push({
+      category: {
+        equals: escapeLikePattern(filters.category),
+        mode: 'insensitive',
+      },
+    });
+  }
+
+  if (filters.minPrice !== undefined) {
+    andConditions.push({ ticketPrice: { gte: filters.minPrice } });
+  }
+
+  if (filters.maxPrice !== undefined) {
+    andConditions.push({ ticketPrice: { lte: filters.maxPrice } });
+  }
+
+  if (filters.startDate !== undefined) {
+    andConditions.push({ startsAt: { gte: filters.startDate.date } });
+  }
+
+  const upperBoundary = filters.endDate ?? filters.endBefore;
+  if (upperBoundary !== undefined) {
+    andConditions.push({
+      startsAt: upperBoundary.isExclusive
+        ? { lt: upperBoundary.date }
+        : { lte: upperBoundary.date },
+    });
+  }
+
+  const events = await prisma.event.findMany({
+    where: { AND: andConditions },
+    orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+  });
+
+  return {
+    events: events.map(serializeEvent),
+    total: events.length,
+  };
+}
+
+/**
+ * Lists non-deleted upcoming events (or all non-deleted events when an admin requests includePast).
+ */
+export async function listEvents(
+  query: ListEventsQuery,
+  userRole: Role,
+): Promise<EventListResult> {
+  return queryEvents(query, userRole);
+}
+
+/**
+ * Searches non-deleted events using combined AND filters and validated date/price boundaries.
+ */
+export async function searchEvents(
+  query: SearchEventsQuery,
+  userRole: Role,
+): Promise<EventListResult> {
+  return queryEvents(query, userRole);
 }

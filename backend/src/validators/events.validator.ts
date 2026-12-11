@@ -157,3 +157,202 @@ export const createEventSchema = z
   .strict();
 
 export type CreateEventInput = z.infer<typeof createEventSchema>;
+
+const CALENDAR_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DECIMAL_QUERY_REGEX = /^\d{1,8}(?:\.\d{1,2})?$/;
+
+export interface ParsedDateBoundary {
+  date: Date;
+  isExclusive: boolean;
+}
+
+function parseCalendarDateUtc(value: string): {
+  year: number;
+  month: number;
+  day: number;
+} | null {
+  const match = CALENDAR_DATE_REGEX.exec(value);
+  if (!match) {
+    return null;
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+
+  if (!isValidCalendarDate(year, month, day)) {
+    return null;
+  }
+
+  return { year, month, day };
+}
+
+function parseDateBoundaryValue(
+  value: string,
+  kind: 'start' | 'end' | 'endBefore',
+): ParsedDateBoundary | null {
+  if (kind !== 'endBefore') {
+    const calendar = parseCalendarDateUtc(value);
+    if (calendar) {
+      if (kind === 'start') {
+        return {
+          date: new Date(
+            Date.UTC(
+              calendar.year,
+              calendar.month - 1,
+              calendar.day,
+              0,
+              0,
+              0,
+              0,
+            ),
+          ),
+          isExclusive: false,
+        };
+      }
+
+      return {
+        date: new Date(
+          Date.UTC(
+            calendar.year,
+            calendar.month - 1,
+            calendar.day + 1,
+            0,
+            0,
+            0,
+            0,
+          ),
+        ),
+        isExclusive: true,
+      };
+    }
+  }
+
+  const timestamp = parseStrictIsoDateTimeWithTimezone(value);
+  if (!timestamp) {
+    return null;
+  }
+
+  return {
+    date: timestamp,
+    isExclusive: kind === 'endBefore',
+  };
+}
+
+function createDateBoundarySchema(kind: 'start' | 'end' | 'endBefore') {
+  const formatHint =
+    kind === 'endBefore'
+      ? 'valid ISO 8601 datetime with an explicit timezone offset or Z'
+      : 'valid YYYY-MM-DD calendar date or ISO 8601 datetime with an explicit timezone offset or Z';
+
+  return z
+    .string({
+      invalid_type_error: `${kind} parameter must be a single string.`,
+    })
+    .superRefine((value, ctx) => {
+      if (!parseDateBoundaryValue(value, kind)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Invalid date format. Expected a ${formatHint}.`,
+        });
+      }
+    })
+    .transform(
+      (value) => parseDateBoundaryValue(value, kind) as ParsedDateBoundary,
+    );
+}
+
+const booleanQuerySchema = z
+  .string({
+    invalid_type_error: 'Boolean query parameter must be a single string.',
+  })
+  .refine((value) => value === 'true' || value === 'false', {
+    message: 'Boolean query parameter must be "true" or "false".',
+  })
+  .optional()
+  .default('false')
+  .transform((value) => value === 'true');
+
+const decimalQuerySchema = z
+  .string({
+    invalid_type_error: 'Price filter must be a single numeric string.',
+  })
+  .refine((value) => DECIMAL_QUERY_REGEX.test(value), {
+    message:
+      'Price filter must be a non-negative decimal number with at most two decimal places within Decimal(10, 2).',
+  })
+  .transform((value) => new Prisma.Decimal(value));
+
+export const listEventsQuerySchema = z
+  .object({
+    includePast: booleanQuerySchema,
+  })
+  .strict();
+
+export const searchEventsQuerySchema = z
+  .object({
+    name: z
+      .string({ invalid_type_error: 'Name filter must be a single string.' })
+      .trim()
+      .min(1, 'Name filter cannot be empty.')
+      .max(150, 'Name filter must not exceed 150 characters.')
+      .optional(),
+    venue: z
+      .string({ invalid_type_error: 'Venue filter must be a single string.' })
+      .trim()
+      .min(1, 'Venue filter cannot be empty.')
+      .max(200, 'Venue filter must not exceed 200 characters.')
+      .optional(),
+    category: z
+      .string({
+        invalid_type_error: 'Category filter must be a single string.',
+      })
+      .trim()
+      .min(1, 'Category filter cannot be empty.')
+      .max(50, 'Category filter must not exceed 50 characters.')
+      .optional(),
+    startDate: createDateBoundarySchema('start').optional(),
+    endDate: createDateBoundarySchema('end').optional(),
+    endBefore: createDateBoundarySchema('endBefore').optional(),
+    minPrice: decimalQuerySchema.optional(),
+    maxPrice: decimalQuerySchema.optional(),
+    includePast: booleanQuerySchema,
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.endDate && data.endBefore) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['endBefore'],
+        message: 'endDate and endBefore cannot be supplied together.',
+      });
+    }
+
+    if (data.minPrice && data.maxPrice && data.minPrice.gt(data.maxPrice)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['minPrice'],
+        message: 'minPrice cannot be greater than maxPrice.',
+      });
+    }
+
+    const upperBoundary = data.endDate ?? data.endBefore;
+    if (data.startDate && upperBoundary) {
+      const startMs = data.startDate.date.getTime();
+      const upperMs = upperBoundary.date.getTime();
+      const isValidRange = upperBoundary.isExclusive
+        ? startMs < upperMs
+        : startMs <= upperMs;
+
+      if (!isValidRange) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['startDate'],
+          message: 'startDate cannot be after the ending date boundary.',
+        });
+      }
+    }
+  });
+
+export type ListEventsQuery = z.infer<typeof listEventsQuerySchema>;
+export type SearchEventsQuery = z.infer<typeof searchEventsQuerySchema>;
