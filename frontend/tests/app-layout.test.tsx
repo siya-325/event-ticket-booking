@@ -1,7 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '@/App';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { AuthProvider } from '@/context/AuthContext';
 import { getStoredToken, setStoredToken } from '@/lib/auth-storage';
@@ -50,11 +51,9 @@ function renderShellApp(initialEntries: string[] = ['/']) {
             <Route element={<AppLayout />}>
               <Route path="/" element={<DiscoverEventsPage />} />
               <Route path="/my-bookings" element={<MyBookingsPage />} />
-            </Route>
-          </Route>
-          <Route element={<AdminRoute />}>
-            <Route element={<AppLayout />}>
-              <Route path="/admin" element={<AdminEventsPage />} />
+              <Route element={<AdminRoute />}>
+                <Route path="/admin" element={<AdminEventsPage />} />
+              </Route>
             </Route>
           </Route>
           <Route path="*" element={<NotFoundPage />} />
@@ -68,6 +67,10 @@ describe('Shared Application Layout and Navigation (Cycle F)', () => {
   beforeEach(() => {
     window.sessionStorage.clear();
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    window.history.replaceState({}, '', '/');
   });
 
   it('hides administrator navigation for regular USER accounts and renders Discover and My Bookings links', async () => {
@@ -200,5 +203,39 @@ describe('Shared Application Layout and Navigation (Cycle F)', () => {
         screen.getByRole('heading', { name: /page not found/i }),
       ).toBeInTheDocument();
     });
+  });
+
+  it('renders Access denied inside the shared AppLayout with navbar and normal vertical placement for non-admin users on /admin', async () => {
+    setStoredToken('user-jwt-token');
+    mockedGetCurrentUser.mockResolvedValueOnce({ user: REGULAR_USER });
+    window.history.replaceState({}, '', '/admin');
+
+    const { container } = render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /access denied/i }),
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      screen.getByRole('navigation', { name: /primary navigation/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: /^discover$/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: /^my bookings$/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /account menu/i }),
+    ).toBeInTheDocument();
+    expect(container.querySelector('main')).toContainElement(
+      screen.getByRole('heading', { name: /access denied/i }),
+    );
+    expect(container.querySelector('.min-h-screen')).not.toHaveClass(
+      'items-center',
+      'justify-center',
+    );
   });
 });

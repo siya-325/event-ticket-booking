@@ -43,7 +43,7 @@ export function AdminRoute() {
 
   if (user?.role !== 'ADMIN') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-4 py-12">
+      <div className="flex justify-center py-6 sm:py-10">
         <Card className="w-full max-w-md border border-border p-2 shadow-xs ring-0">
           <CardHeader>
             <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg bg-destructive/10 text-destructive">

@@ -2,6 +2,7 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { ErrorState } from '@/components/shared/ErrorState';
 import { LoadingState } from '@/components/shared/LoadingState';
 import { useAuth } from '@/hooks/useAuth';
+import type { User } from '@/types/auth';
 
 interface LocationState {
   from?: {
@@ -10,7 +11,7 @@ interface LocationState {
   };
 }
 
-function getSafeRedirectPath(state: unknown): string {
+function getSafeRedirectPath(state: unknown, userRole?: User['role']): string {
   const from = (state as LocationState | null)?.from;
   if (!from?.pathname) {
     return '/';
@@ -26,12 +27,24 @@ function getSafeRedirectPath(state: unknown): string {
     return '/';
   }
 
+  if (
+    (from.pathname === '/admin' || from.pathname.startsWith('/admin/')) &&
+    userRole !== 'ADMIN'
+  ) {
+    return '/';
+  }
+
   return candidate;
 }
 
 export function GuestRoute() {
-  const { isAuthenticated, isInitializing, initError, retryInitialization } =
-    useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isInitializing,
+    initError,
+    retryInitialization,
+  } = useAuth();
   const location = useLocation();
 
   if (isInitializing) {
@@ -50,7 +63,9 @@ export function GuestRoute() {
   }
 
   if (isAuthenticated) {
-    return <Navigate to={getSafeRedirectPath(location.state)} replace />;
+    return (
+      <Navigate to={getSafeRedirectPath(location.state, user?.role)} replace />
+    );
   }
 
   return <Outlet />;

@@ -440,4 +440,49 @@ describe('AuthContext and Protected Routing (Cycle D)', () => {
       expect(screen.getByText('Protected Discover Page')).toBeInTheDocument();
     });
   });
+
+  it('redirects a normal USER to Discover (/) instead of /admin after logging in from an /admin redirect', async () => {
+    const user = userEvent.setup();
+    mockedLogin.mockResolvedValueOnce({
+      user: REGULAR_USER,
+      token: 'user-jwt-token',
+    });
+
+    renderRoutedApp(['/admin']);
+
+    await waitFor(() => {
+      expect(screen.getByText('Guest Login Page')).toBeInTheDocument();
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/login');
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Trigger Login' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Protected Discover Page')).toBeInTheDocument();
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/');
+    });
+    expect(screen.queryByText(/access denied/i)).not.toBeInTheDocument();
+  });
+
+  it('redirects an ADMIN user back to /admin after logging in from an /admin redirect', async () => {
+    const user = userEvent.setup();
+    mockedLogin.mockResolvedValueOnce({
+      user: ADMIN_USER,
+      token: 'admin-jwt-token',
+    });
+
+    renderRoutedApp(['/admin']);
+
+    await waitFor(() => {
+      expect(screen.getByText('Guest Login Page')).toBeInTheDocument();
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/login');
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Trigger Login' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Admin Manage Events Page')).toBeInTheDocument();
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/admin');
+    });
+  });
 });

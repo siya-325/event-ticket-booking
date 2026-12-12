@@ -25,12 +25,9 @@ export function App() {
             <Route element={<AppLayout />}>
               <Route path="/" element={<DiscoverEventsPage />} />
               <Route path="/my-bookings" element={<MyBookingsPage />} />
-            </Route>
-          </Route>
-
-          <Route element={<AdminRoute />}>
-            <Route element={<AppLayout />}>
-              <Route path="/admin" element={<AdminEventsPage />} />
+              <Route element={<AdminRoute />}>
+                <Route path="/admin" element={<AdminEventsPage />} />
+              </Route>
             </Route>
           </Route>
 
