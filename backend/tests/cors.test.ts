@@ -36,7 +36,9 @@ describe('CORS Configuration and Origin Handling', () => {
       expect(response.headers['access-control-allow-origin']).toBe(
         ALLOWED_ORIGIN,
       );
-      expect(response.headers['access-control-allow-credentials']).toBeUndefined();
+      expect(
+        response.headers['access-control-allow-credentials'],
+      ).toBeUndefined();
       expect(response.headers.vary).toMatch(/Origin/i);
     });
 
@@ -54,10 +56,7 @@ describe('CORS Configuration and Origin Handling', () => {
           .options(path)
           .set('Origin', ALLOWED_ORIGIN)
           .set('Access-Control-Request-Method', 'POST')
-          .set(
-            'Access-Control-Request-Headers',
-            'Authorization, Content-Type',
-          );
+          .set('Access-Control-Request-Headers', 'Authorization, Content-Type');
 
         expect(response.status).toBe(204);
         expect(response.headers['access-control-allow-origin']).toBe(
@@ -122,7 +121,9 @@ describe('CORS Configuration and Origin Handling', () => {
           .get('/api/health')
           .set('Origin', origin);
 
-        expect(getResponse.headers['access-control-allow-origin']).toBeUndefined();
+        expect(
+          getResponse.headers['access-control-allow-origin'],
+        ).toBeUndefined();
         expect(
           getResponse.headers['access-control-allow-credentials'],
         ).toBeUndefined();
@@ -142,7 +143,9 @@ describe('CORS Configuration and Origin Handling', () => {
     it('preserves non-browser API access when no Origin header is sent', async () => {
       const healthResponse = await request(app).get('/api/health');
       expect(healthResponse.status).toBe(200);
-      expect(healthResponse.headers['access-control-allow-origin']).toBeUndefined();
+      expect(
+        healthResponse.headers['access-control-allow-origin'],
+      ).toBeUndefined();
 
       const authResponse = await request(app).get('/api/auth/me');
       expect(authResponse.status).toBe(401);

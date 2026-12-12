@@ -1,6 +1,7 @@
 import cors from 'cors';
 import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
+import { createCorsOptions } from './config/cors';
 import { getJwtConfig } from './config/env';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware';
 import authRouter from './routes/auth.routes';
@@ -11,17 +12,13 @@ if (process.env.NODE_ENV !== 'test') {
   dotenv.config();
 }
 
-// Validate required JWT configuration before accepting application requests.
+// Validate required configuration before accepting application requests.
 getJwtConfig();
+const corsOptions = createCorsOptions();
 
 const app = express();
 
-app.use(
-  cors({
-    origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
-    credentials: true,
-  }),
-);
+app.use(cors(corsOptions));
 app.use(express.json());
 
 app.get('/api/health', (_req: Request, res: Response) => {
