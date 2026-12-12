@@ -35,9 +35,7 @@ function serializeBooking(booking: Booking): SerializedBooking {
     totalPrice: booking.totalPrice.toFixed(2),
     status: booking.status,
     bookedAt: booking.bookedAt.toISOString(),
-    cancelledAt: booking.cancelledAt
-      ? booking.cancelledAt.toISOString()
-      : null,
+    cancelledAt: booking.cancelledAt ? booking.cancelledAt.toISOString() : null,
   };
 }
 

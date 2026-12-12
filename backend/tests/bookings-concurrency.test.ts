@@ -1,13 +1,6 @@
 import { BookingStatus, Prisma, PrismaClient, Role } from '@prisma/client';
 import request from 'supertest';
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import app from '../src/app';
 import { verifyTestDatabaseSafety } from '../src/lib/db-safety';
 import { prisma } from '../src/lib/prisma';
@@ -323,9 +316,9 @@ describe('Real PostgreSQL Concurrency Verification (Phase 4A)', () => {
       where: { eventId: event.id },
     });
     expect(bookings).toHaveLength(5);
-    expect(
-      bookings.every((b) => b.status === BookingStatus.CONFIRMED),
-    ).toBe(true);
+    expect(bookings.every((b) => b.status === BookingStatus.CONFIRMED)).toBe(
+      true,
+    );
     const totalConfirmed = bookings.reduce((sum, b) => sum + b.tickets, 0);
     expect(totalConfirmed).toBe(5);
 

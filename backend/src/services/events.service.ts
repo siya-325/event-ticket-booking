@@ -2,7 +2,13 @@ import { BookingStatus, Prisma, Role, type Event } from '@prisma/client';
 import { lockEventRowForUpdate } from '../lib/event-lock';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../utils/app-error';
-import { MAX_PG_INT4, type CreateEventInput, type ListEventsQuery, type SearchEventsQuery, type UpdateEventInput } from '../validators/events.validator';
+import {
+  MAX_PG_INT4,
+  type CreateEventInput,
+  type ListEventsQuery,
+  type SearchEventsQuery,
+  type UpdateEventInput,
+} from '../validators/events.validator';
 
 export interface SerializedEvent {
   id: string;
