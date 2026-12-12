@@ -2,6 +2,19 @@ import { z } from 'zod';
 
 const MAX_BCRYPT_PASSWORD_BYTES = 72;
 
+function createBasePasswordSchema(minLength: number, minMessage: string) {
+  return z
+    .string({
+      required_error: 'Password is required.',
+      invalid_type_error: 'Password must be a string.',
+    })
+    .min(minLength, minMessage)
+    .refine(
+      (value) => Buffer.byteLength(value, 'utf8') <= MAX_BCRYPT_PASSWORD_BYTES,
+      `Password must not exceed ${MAX_BCRYPT_PASSWORD_BYTES} UTF-8 bytes.`,
+    );
+}
+
 export const registerSchema = z
   .object({
     name: z
@@ -20,17 +33,10 @@ export const registerSchema = z
       .trim()
       .toLowerCase()
       .email('Please provide a valid email address.'),
-    password: z
-      .string({
-        required_error: 'Password is required.',
-        invalid_type_error: 'Password must be a string.',
-      })
-      .min(8, 'Password must be at least 8 characters long.')
-      .refine(
-        (value) =>
-          Buffer.byteLength(value, 'utf8') <= MAX_BCRYPT_PASSWORD_BYTES,
-        `Password must not exceed ${MAX_BCRYPT_PASSWORD_BYTES} UTF-8 bytes.`,
-      ),
+    password: createBasePasswordSchema(
+      8,
+      'Password must be at least 8 characters long.',
+    ),
   })
   .strict();
 
@@ -44,12 +50,7 @@ export const loginSchema = z
       .trim()
       .toLowerCase()
       .email('Please provide a valid email address.'),
-    password: z
-      .string({
-        required_error: 'Password is required.',
-        invalid_type_error: 'Password must be a string.',
-      })
-      .min(1, 'Password is required.'),
+    password: createBasePasswordSchema(1, 'Password is required.'),
   })
   .strict();
 
