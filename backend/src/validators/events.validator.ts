@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
-const MAX_PG_INT4 = 2_147_483_647;
+export const MAX_PG_INT4 = 2_147_483_647;
 const MAX_DECIMAL_10_2 = 99_999_999.99;
 
 const ISO_8601_WITH_TZ_REGEX =

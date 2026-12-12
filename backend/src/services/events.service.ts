@@ -47,8 +47,12 @@ function duplicateEventCodeError(): AppError {
   );
 }
 
-function eventNotFoundError(): AppError {
+export function eventNotFoundError(): AppError {
   return new AppError(404, 'EVENT_NOT_FOUND', 'Event not found.');
+}
+
+export function eventAlreadyStartedError(message: string): AppError {
+  return new AppError(409, 'EVENT_ALREADY_STARTED', message);
 }
 
 function invalidFutureDateError(): AppError {
@@ -217,7 +221,10 @@ export async function searchEvents(
   return queryEvents(query, userRole);
 }
 
-async function loadLockedActiveEvent(
+/**
+ * Acquires the shared PostgreSQL FOR UPDATE event lock and loads the non-deleted event record.
+ */
+export async function loadLockedActiveEvent(
   tx: Prisma.TransactionClient,
   eventId: string,
 ): Promise<Event> {
