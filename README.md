@@ -253,8 +253,8 @@ Example request body:
 
 ### Transaction & Concurrency Strategy
 
-- `PUT /api/events/:id`, `DELETE /api/events/:id`, `POST /api/events/:id/book`, and `POST /api/events/:id/add-seats` run inside `prisma.$transaction` and acquire the shared PostgreSQL row-level `SELECT ... FOR UPDATE` lock on the `events` row (`backend/src/lib/event-lock.ts`) before validating state, checking active bookings, or applying mutations.
-- **Planned Phase 4B Alignment:** Upcoming Phase 4B booking cancellation (`POST /api/bookings/:id/cancel`) will acquire the same `events` row lock before restoring seats or updating `Booking` records to maintain a consistent locking order.
+- `PUT /api/events/:id`, `DELETE /api/events/:id`, `POST /api/events/:id/book`, `POST /api/events/:id/add-seats`, and `POST /api/bookings/:id/cancel` run inside `prisma.$transaction` and acquire the shared PostgreSQL row-level `SELECT ... FOR UPDATE` lock on the `events` row (`backend/src/lib/event-lock.ts`) before validating state, checking active bookings, or applying mutations.
+- **Shared Locking Order:** Booking cancellation (`POST /api/bookings/:id/cancel`) acquires the same `events` row lock before re-checking booking/event state, updating the `Booking` record, or restoring seats, preventing deadlocks and lost updates against concurrent bookings, seat additions, updates, or soft deletions.
 
 ## Ticket Booking & Seat Addition API (Phase 4A)
 
@@ -264,8 +264,6 @@ Example request body:
 |---|---|---|---|
 | `POST` | `/api/events/:id/book` | `USER` or `ADMIN` | Book tickets for an upcoming event in a locked transaction (HTTP `201`) |
 | `POST` | `/api/events/:id/add-seats` | `ADMIN` only | Add seats to an upcoming event within PostgreSQL `INT4` capacity bounds (HTTP `200`) |
-
-> **Planned Phase 4B Functionality:** Booking history (`GET /api/bookings/me`) and booking cancellation (`POST /api/bookings/:id/cancel`) are intentionally deferred to Phase 4B.
 
 ### Ticket Booking (`POST /api/events/:id/book`)
 
@@ -332,12 +330,12 @@ Example HTTP `200` response:
 ```
 
 - **Authorization & Validation:** Enforces `authenticate` (`401 UNAUTHORIZED`) and `requireAdmin` (`403 FORBIDDEN` for regular users). Strictly validates `:id` as a UUID and `seats` as a finite whole JSON number from `1` to `2147483647` with no extra fields (`400 VALIDATION_ERROR`).
-- **Eligibility & Integer Capacity Limits:** Rejects nonexistent or soft-deleted events (`404 EVENT_NOT_FOUND`) and events whose `startsAt <= now` (`409 EVENT_ALREADY_STARTED`). Sold-out upcoming events can receive additional seats, and existing booking records remain untouched. Inside the locked transaction, exact integer arithmetic ensures `seatsAvailable + confirmedTickets + seats <= 2147483647` (excluding `CANCELLED` bookings) to protect PostgreSQL `INT4` bounds and future Phase 4B cancellations (`409 SEAT_CAPACITY_LIMIT_EXCEEDED`).
+- **Eligibility & Integer Capacity Limits:** Rejects nonexistent or soft-deleted events (`404 EVENT_NOT_FOUND`) and events whose `startsAt <= now` (`409 EVENT_ALREADY_STARTED`). Sold-out upcoming events can receive additional seats, and existing booking records remain untouched. Inside the locked transaction, exact integer arithmetic ensures `seatsAvailable + confirmedTickets + seats <= 2147483647` (excluding `CANCELLED` bookings) to protect PostgreSQL `INT4` bounds and subsequent booking cancellations (`409 SEAT_CAPACITY_LIMIT_EXCEEDED`).
 
 ### Concurrent Booking & Locking Behaviour
 
-- **Shared Event-Row Locking Order:** Event updates, soft deletion, ticket booking, and seat addition all acquire `SELECT id FROM events WHERE id = $1::uuid FOR UPDATE` at the start of their transaction. Concurrent requests targeting the same event serialize cleanly in PostgreSQL and observe the latest committed event state once they acquire the lock; when two requests arrive concurrently, PostgreSQL may grant the lock to either request first.
-- **Verified Concurrency Test Results (`backend/tests/bookings-concurrency.test.ts`):** All 11 real PostgreSQL concurrency integration tests pass against `event_booking_test` (with `final seatsAvailable + total confirmed tickets = initial capacity + seats added` verified across inventory scenarios and zero negative availability or overbooking):
+- **Shared Event-Row Locking Order:** Event updates, soft deletion, ticket booking, seat addition, and booking cancellation all acquire `SELECT id FROM events WHERE id = $1::uuid FOR UPDATE` at the start of their transaction. Concurrent requests targeting the same event serialize cleanly in PostgreSQL and observe the latest committed event state once they acquire the lock; when two requests arrive concurrently, PostgreSQL may grant the lock to either request first.
+- **Verified Concurrency Test Results (`backend/tests/bookings-concurrency.test.ts`):** All 12 real PostgreSQL Phase 4A concurrency integration tests pass against `event_booking_test` (with `final seatsAvailable + total confirmed tickets = initial capacity + seats added` verified across inventory scenarios and zero negative availability or overbooking):
   - Concurrent overbooking (2 users × 2 tickets on 3 seats): 1 HTTP `201`, 1 HTTP `409 INSUFFICIENT_SEATS`, final `seatsAvailable = 1`.
   - Compatible concurrent bookings (2 users × 2 tickets on 4 seats): both HTTP `201`, final `seatsAvailable = 0`.
   - Last-seat contention (2 users × 1 ticket on 1 seat): 1 HTTP `201`, 1 HTTP `409 INSUFFICIENT_SEATS`, final `seatsAvailable = 0`.
@@ -347,7 +345,98 @@ Example HTTP `200` response:
   - Concurrent seat additions (`+5` and `+7` on 10 initial seats): both succeed, final `seatsAvailable = 22`.
   - Booking vs. event soft deletion: mutually exclusive (`201` + `409 EVENT_HAS_ACTIVE_BOOKINGS`, or `200` + `404 EVENT_NOT_FOUND`).
   - Booking vs. price update (`500.00` → `750.00`): both succeed with an internally consistent snapshot (`500.00`/`1000.00` or `750.00`/`1500.00`).
-  - Deterministic PostgreSQL lock contention (`pg_stat_activity` + `pg_blocking_pids`): verified competing bookings block on the held `FOR UPDATE` row lock, resume with the latest committed state upon release, and reject if the event becomes ineligible (insufficient seats or soft-deleted) while waiting.
+  - Deterministic PostgreSQL lock contention (`pg_stat_activity` + `pg_blocking_pids`): verified competing bookings block on the held `FOR UPDATE` row lock, resume with the latest committed state upon release, and reject if the event becomes ineligible (insufficient seats, soft-deleted, or reaches its start time) while waiting.
+
+## Booking History & Cancellation API (Phase 4B)
+
+### Implemented Endpoints
+
+| Method | Endpoint | Authorization | Description |
+|---|---|---|---|
+| `GET` | `/api/bookings/me` | `USER` or `ADMIN` | List the authenticated user's complete booking history (`HTTP 200`) |
+| `POST` | `/api/bookings/:id/cancel` | Booking owner (`USER` or `ADMIN`) | Cancel an eligible confirmed booking and restore its seats atomically (`HTTP 200`) |
+
+### Booking History (`GET /api/bookings/me`)
+
+Example HTTP `200` response:
+
+```json
+{
+  "success": true,
+  "message": "Bookings retrieved successfully.",
+  "data": {
+    "bookings": [
+      {
+        "id": "booking-uuid",
+        "userId": "user-uuid",
+        "eventId": "event-uuid",
+        "tickets": 2,
+        "unitPrice": "999.50",
+        "totalPrice": "1999.00",
+        "status": "CONFIRMED",
+        "bookedAt": "2026-12-12T10:00:00.000Z",
+        "cancelledAt": null,
+        "canCancel": true,
+        "event": {
+          "id": "event-uuid",
+          "eventCode": "EVT-001",
+          "name": "Indie Music Festival",
+          "venue": "Ahmedabad",
+          "category": "Concert",
+          "startsAt": "2027-02-20T12:30:00.000Z",
+          "deletedAt": null
+        }
+      }
+    ],
+    "total": 1
+  }
+}
+```
+
+- **Strict Ownership & Query Validation:** Derives `userId` strictly from the authenticated JWT user (`req.user.id`), returns only that user's bookings (for both regular `USER` and `ADMIN` accounts), and rejects unsupported query parameters (such as `?userId=...`) with `400 VALIDATION_ERROR`.
+- **Complete Historical Visibility & Snapshots:** Returns confirmed and cancelled bookings across upcoming, past, and soft-deleted events sorted deterministically newest-first (`bookedAt` descending, `id` descending), preserving historical `unitPrice` and `totalPrice` snapshots as two-decimal strings and excluding sensitive user fields such as `passwordHash`.
+- **Cancellation Eligibility (`canCancel`):** Computed consistently against the current timestamp as `status === "CONFIRMED" && event.deletedAt === null && event.startsAt > now`.
+
+### Booking Cancellation (`POST /api/bookings/:id/cancel`)
+
+Example HTTP `200` response:
+
+```json
+{
+  "success": true,
+  "message": "Booking cancelled successfully.",
+  "data": {
+    "booking": {
+      "id": "booking-uuid",
+      "userId": "user-uuid",
+      "eventId": "event-uuid",
+      "tickets": 2,
+      "unitPrice": "999.50",
+      "totalPrice": "1999.00",
+      "status": "CANCELLED",
+      "bookedAt": "2026-12-12T10:00:00.000Z",
+      "cancelledAt": "2026-12-12T11:00:00.000Z"
+    },
+    "seatsAvailable": 150
+  }
+}
+```
+
+- **Input & Ownership Enforcement:** Accepts an absent request body or `{}` and rejects unsupported body fields, non-object bodies, unsupported query parameters, or invalid booking UUIDs with `400 VALIDATION_ERROR`. Returns `404 BOOKING_NOT_FOUND` for nonexistent bookings and `403 FORBIDDEN` when another user—including an `ADMIN`—attempts to cancel a booking they do not own.
+- **Business Rules & Error Codes:** Inside the event-locked PostgreSQL transaction, rejects already-cancelled bookings (`409 BOOKING_ALREADY_CANCELLED`), bookings for soft-deleted or unavailable events (`409 EVENT_UNAVAILABLE`), events whose `startsAt <= now` (`409 EVENT_ALREADY_STARTED`), and defensive `INT4` overflow restorations (`409 SEAT_CAPACITY_LIMIT_EXCEEDED`).
+- **Transactional Atomicity & Historical Integrity:** Conditionally transitions the `Booking` row (`status = CANCELLED`, `cancelledAt = now`) and increments `event.seatsAvailable` by `booking.tickets` inside one `prisma.$transaction`, keeping `tickets`, `unitPrice`, `totalPrice`, and `bookedAt` unchanged and rolling back completely if either update fails.
+
+### Concurrent Cancellation Behaviour
+
+- **Shared Event-Row Locking:** After a preliminary booking existence/ownership check, `cancelBooking` opens `prisma.$transaction` and acquires `SELECT id FROM events WHERE id = $1::uuid FOR UPDATE` via `backend/src/lib/event-lock.ts` before re-reading the booking and event rows and applying the cancellation and seat restoration.
+- **Verified Phase 4B Concurrency Test Results (`backend/tests/bookings-concurrency.test.ts`):** All 8 real PostgreSQL Phase 4B concurrency integration tests pass against `event_booking_test`:
+  - Concurrent cancellation of the same booking (4 tickets on 6 remaining seats): 1 HTTP `200`, 1 HTTP `409 BOOKING_ALREADY_CANCELLED`, 0 HTTP `500`s, seats restored once to `10`.
+  - Concurrent cancellation of different bookings (3 and 2 tickets on 5 remaining seats): both HTTP `200`, final `seatsAvailable = 10`.
+  - Cancellation (`+4` seats) vs. new booking (`-3` seats) on 6 remaining seats: both succeed (`200` + `201`), final `seatsAvailable = 7`.
+  - Cancellation (`+4` seats) vs. seat addition (`+5` seats) on 6 remaining seats: both succeed (`200`), final `seatsAvailable = 15`.
+  - Cancellation vs. event soft deletion: both orders handled cleanly (`200` + `200` soft-deleted, or `409 EVENT_HAS_ACTIVE_BOOKINGS` + `200` cancelled), seats restored once.
+  - Cancellation vs. event future rescheduling: both succeed (`200`), updated `startsAt` applied and booking price/ticket snapshots preserved.
+  - Deterministic PostgreSQL lock contention (`pg_stat_activity` + `pg_blocking_pids`): verified waiting cancellations block on the `FOR UPDATE` event lock, reject with `409 BOOKING_ALREADY_CANCELLED` without double-restoring seats if already cancelled while waiting, and reject with `409 EVENT_ALREADY_STARTED` if the event reaches its start time while waiting.
 
 ## My AI Usage
 
