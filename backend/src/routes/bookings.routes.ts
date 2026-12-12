@@ -1,9 +1,20 @@
 import { Router } from 'express';
-import { getMyBookingsHandler } from '../controllers/bookings.controller';
+import {
+  cancelBookingHandler,
+  getMyBookingsHandler,
+} from '../controllers/bookings.controller';
 import { authenticate } from '../middleware/auth.middleware';
-import { validateQuery } from '../middleware/validate.middleware';
+import {
+  validateBody,
+  validateParams,
+  validateQuery,
+} from '../middleware/validate.middleware';
 import { asyncHandler } from '../utils/async-handler';
-import { bookingHistoryQuerySchema } from '../validators/bookings.validator';
+import {
+  bookingIdParamsSchema,
+  cancelBookingBodySchema,
+  emptyQuerySchema,
+} from '../validators/bookings.validator';
 
 const bookingsRouter = Router();
 
@@ -11,8 +22,16 @@ bookingsRouter.use(authenticate);
 
 bookingsRouter.get(
   '/me',
-  validateQuery(bookingHistoryQuerySchema),
+  validateQuery(emptyQuerySchema),
   asyncHandler(getMyBookingsHandler),
+);
+
+bookingsRouter.post(
+  '/:id/cancel',
+  validateParams(bookingIdParamsSchema),
+  validateQuery(emptyQuerySchema),
+  validateBody(cancelBookingBodySchema),
+  asyncHandler(cancelBookingHandler),
 );
 
 export default bookingsRouter;
