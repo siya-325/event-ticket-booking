@@ -1,25 +1,42 @@
-import { Ticket } from 'lucide-react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
-
-function AppShell() {
-  return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6 text-slate-900">
-      <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-6 py-4 shadow-sm">
-        <Ticket className="h-6 w-6 text-slate-700" aria-hidden="true" />
-        <h1 className="text-lg font-semibold tracking-tight">
-          Event Ticket Booking System
-        </h1>
-      </div>
-    </main>
-  );
-}
+import { AppLayout } from '@/components/layout/AppLayout';
+import { AuthProvider } from '@/context/AuthContext';
+import { AdminEventsPage } from '@/pages/AdminEventsPage';
+import { DiscoverEventsPage } from '@/pages/DiscoverEventsPage';
+import { LoginPage } from '@/pages/LoginPage';
+import { MyBookingsPage } from '@/pages/MyBookingsPage';
+import { NotFoundPage } from '@/pages/NotFoundPage';
+import { RegisterPage } from '@/pages/RegisterPage';
+import { AdminRoute } from '@/routes/AdminRoute';
+import { GuestRoute } from '@/routes/GuestRoute';
+import { ProtectedRoute } from '@/routes/ProtectedRoute';
 
 export function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="*" element={<AppShell />} />
-      </Routes>
+      <AuthProvider>
+        <Routes>
+          <Route element={<GuestRoute />}>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/register" element={<RegisterPage />} />
+          </Route>
+
+          <Route element={<ProtectedRoute />}>
+            <Route element={<AppLayout />}>
+              <Route path="/" element={<DiscoverEventsPage />} />
+              <Route path="/my-bookings" element={<MyBookingsPage />} />
+            </Route>
+          </Route>
+
+          <Route element={<AdminRoute />}>
+            <Route element={<AppLayout />}>
+              <Route path="/admin" element={<AdminEventsPage />} />
+            </Route>
+          </Route>
+
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </AuthProvider>
     </BrowserRouter>
   );
 }

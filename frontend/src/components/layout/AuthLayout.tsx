@@ -35,8 +35,10 @@ export function AuthLayout({
 
         <Card className="border border-border bg-card p-6 shadow-xs ring-0 sm:p-7">
           <CardHeader className="px-0 pt-0 pb-5">
-            <CardTitle className="text-2xl font-semibold tracking-tight text-foreground">
-              {title}
+            <CardTitle>
+              <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+                {title}
+              </h1>
             </CardTitle>
             <CardDescription className="mt-1 text-sm text-muted-foreground">
               {description}

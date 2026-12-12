@@ -49,8 +49,10 @@ export function AdminRoute() {
             <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
               <ShieldAlert className="h-5 w-5" aria-hidden="true" />
             </div>
-            <CardTitle className="text-xl font-semibold text-foreground">
-              Access denied
+            <CardTitle>
+              <h1 className="text-xl font-semibold text-foreground">
+                Access denied
+              </h1>
             </CardTitle>
             <CardDescription className="text-sm text-muted-foreground">
               Administrator privileges are required to access Manage Events.
