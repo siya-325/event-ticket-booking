@@ -1,6 +1,15 @@
 import { BookingStatus, Prisma, PrismaClient, Role } from '@prisma/client';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import app from '../src/app';
 import { verifyTestDatabaseSafety } from '../src/lib/db-safety';
 import { prisma } from '../src/lib/prisma';
@@ -119,6 +128,11 @@ describe('Real PostgreSQL Concurrency Verification (Phase 4A)', () => {
 
   beforeEach(async () => {
     await cleanTestDatabase();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   afterAll(async () => {
@@ -713,5 +727,580 @@ describe('Real PostgreSQL Concurrency Verification (Phase 4A)', () => {
         await holderClientB.$disconnect();
       }
     });
+
+    it('rejects a waiting booking with 409 EVENT_ALREADY_STARTED when the event reaches its start time while waiting on the lock', async () => {
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: new Date('2026-12-12T11:59:55.000Z'),
+      });
+
+      const user = await createUserFixture(Role.USER, 's10-start-usr');
+      const event = await createEventRecord({
+        eventCode: 'EVT-CONC-S10-START',
+        startsAt: new Date('2026-12-12T12:00:00.000Z'),
+        seatsAvailable: 10,
+      });
+
+      const holderClient = new PrismaClient();
+      let signalReady!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        signalReady = resolve;
+      });
+      let signalRelease!: () => void;
+      const release = new Promise<void>((resolve) => {
+        signalRelease = resolve;
+      });
+      let holderPid = 0;
+
+      const safetyTimeout = setTimeout(() => signalRelease(), 6000);
+      try {
+        const holderTx = holderClient.$transaction(async (tx) => {
+          const pidRows = await tx.$queryRaw<Array<{ pid: number }>>`
+            SELECT pg_backend_pid() AS pid
+          `;
+          holderPid = pidRows[0].pid;
+          await tx.$queryRaw`
+            SELECT id FROM events WHERE id = ${event.id}::uuid FOR UPDATE
+          `;
+          signalReady();
+          await release;
+        });
+
+        await ready;
+
+        let settled = false;
+        const bookingPromise = request(app)
+          .post(`/api/events/${event.id}/book`)
+          .set('Authorization', `Bearer ${user.token}`)
+          .send({ tickets: 2 })
+          .then((res) => {
+            settled = true;
+            return res;
+          });
+
+        await waitForBlockingLock(holderPid);
+        expect(settled).toBe(false);
+
+        vi.setSystemTime(new Date('2026-12-12T12:00:00.000Z'));
+
+        signalRelease();
+        await holderTx;
+
+        const res = await bookingPromise;
+        expect(res.status).toBe(409);
+        expect(res.body.error.code).toBe('EVENT_ALREADY_STARTED');
+        expect(
+          await prisma.booking.count({ where: { eventId: event.id } }),
+        ).toBe(0);
+
+        const dbEvent = await prisma.event.findUniqueOrThrow({
+          where: { id: event.id },
+        });
+        expect(dbEvent.seatsAvailable).toBe(10);
+      } finally {
+        clearTimeout(safetyTimeout);
+        signalRelease();
+        await holderClient.$disconnect();
+      }
+    });
+  });
+});
+
+async function createConfirmedBookingFixture(input: {
+  userId: string;
+  eventId: string;
+  tickets: number;
+  unitPrice?: string;
+}) {
+  const unitPrice = input.unitPrice ?? '500.00';
+  const totalPrice = new Prisma.Decimal(unitPrice)
+    .mul(input.tickets)
+    .toFixed(2);
+  return prisma.booking.create({
+    data: {
+      userId: input.userId,
+      eventId: input.eventId,
+      tickets: input.tickets,
+      unitPrice: new Prisma.Decimal(unitPrice),
+      totalPrice: new Prisma.Decimal(totalPrice),
+      status: BookingStatus.CONFIRMED,
+      bookedAt: new Date('2026-12-12T10:00:00.000Z'),
+      cancelledAt: null,
+    },
+  });
+}
+
+describe('Real PostgreSQL Concurrency Verification (Phase 4B Cancellation)', () => {
+  beforeAll(async () => {
+    await verifyTestDatabaseSafety(prisma);
+  });
+
+  beforeEach(async () => {
+    await cleanTestDatabase();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  afterAll(async () => {
+    await cleanTestDatabase();
+    await prisma.$disconnect();
+  });
+
+  it('Scenario 1: serializes concurrent cancellation of the same booking so seats restore exactly once', async () => {
+    const user = await createUserFixture(Role.USER, 'c1-usr');
+    const event = await createEventRecord({
+      eventCode: 'EVT-CAN-CONC-1',
+      seatsAvailable: 6,
+    });
+    const booking = await createConfirmedBookingFixture({
+      userId: user.id,
+      eventId: event.id,
+      tickets: 4,
+    });
+
+    const [resA, resB] = await Promise.all([
+      request(app)
+        .post(`/api/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${user.token}`),
+      request(app)
+        .post(`/api/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${user.token}`),
+    ]);
+
+    const responses = [resA, resB];
+    expect(responses.filter((r) => r.status >= 500)).toHaveLength(0);
+
+    const successes = responses.filter((r) => r.status === 200);
+    const conflicts = responses.filter((r) => r.status === 409);
+
+    expect(successes).toHaveLength(1);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0].body.error.code).toBe('BOOKING_ALREADY_CANCELLED');
+
+    const persistedBookings = await prisma.booking.findMany({
+      where: { eventId: event.id },
+    });
+    expect(persistedBookings).toHaveLength(1);
+    expect(persistedBookings[0].status).toBe(BookingStatus.CANCELLED);
+    expect(persistedBookings[0].cancelledAt?.toISOString()).toBe(
+      successes[0].body.data.booking.cancelledAt,
+    );
+
+    const persistedEvent = await prisma.event.findUniqueOrThrow({
+      where: { id: event.id },
+    });
+    expect(persistedEvent.seatsAvailable).toBe(10);
+
+    await assertInventoryInvariant({ eventId: event.id, initialCapacity: 10 });
+  });
+
+  it('Scenario 2: preserves all seat restorations when two different bookings for the same event are cancelled concurrently', async () => {
+    const [userA, userB, event] = await Promise.all([
+      createUserFixture(Role.USER, 'c2-a'),
+      createUserFixture(Role.USER, 'c2-b'),
+      createEventRecord({ eventCode: 'EVT-CAN-CONC-2', seatsAvailable: 5 }),
+    ]);
+
+    const [bookingA, bookingB] = await Promise.all([
+      createConfirmedBookingFixture({
+        userId: userA.id,
+        eventId: event.id,
+        tickets: 3,
+      }),
+      createConfirmedBookingFixture({
+        userId: userB.id,
+        eventId: event.id,
+        tickets: 2,
+      }),
+    ]);
+
+    const [resA, resB] = await Promise.all([
+      request(app)
+        .post(`/api/bookings/${bookingA.id}/cancel`)
+        .set('Authorization', `Bearer ${userA.token}`),
+      request(app)
+        .post(`/api/bookings/${bookingB.id}/cancel`)
+        .set('Authorization', `Bearer ${userB.token}`),
+    ]);
+
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+
+    const bookings = await prisma.booking.findMany({
+      where: { eventId: event.id },
+    });
+    expect(bookings).toHaveLength(2);
+    expect(bookings.every((b) => b.status === BookingStatus.CANCELLED)).toBe(
+      true,
+    );
+
+    const persistedEvent = await prisma.event.findUniqueOrThrow({
+      where: { id: event.id },
+    });
+    expect(persistedEvent.seatsAvailable).toBe(10);
+
+    await assertInventoryInvariant({ eventId: event.id, initialCapacity: 10 });
+  });
+
+  it('Scenario 3: serializes concurrent booking and cancellation on the same event with consistent final inventory', async () => {
+    const [cancellingUser, bookingUser, event] = await Promise.all([
+      createUserFixture(Role.USER, 'c3-cancel'),
+      createUserFixture(Role.USER, 'c3-book'),
+      createEventRecord({ eventCode: 'EVT-CAN-CONC-3', seatsAvailable: 6 }),
+    ]);
+
+    const existingBooking = await createConfirmedBookingFixture({
+      userId: cancellingUser.id,
+      eventId: event.id,
+      tickets: 4,
+    });
+
+    const [cancelRes, bookRes] = await Promise.all([
+      request(app)
+        .post(`/api/bookings/${existingBooking.id}/cancel`)
+        .set('Authorization', `Bearer ${cancellingUser.token}`),
+      request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${bookingUser.token}`)
+        .send({ tickets: 3 }),
+    ]);
+
+    expect(cancelRes.status).toBe(200);
+    expect(bookRes.status).toBe(201);
+
+    const [cancelledRecord, confirmedRecord, persistedEvent] =
+      await Promise.all([
+        prisma.booking.findUniqueOrThrow({ where: { id: existingBooking.id } }),
+        prisma.booking.findUniqueOrThrow({
+          where: { id: bookRes.body.data.booking.id },
+        }),
+        prisma.event.findUniqueOrThrow({ where: { id: event.id } }),
+      ]);
+
+    expect(cancelledRecord.status).toBe(BookingStatus.CANCELLED);
+    expect(confirmedRecord.status).toBe(BookingStatus.CONFIRMED);
+    expect(confirmedRecord.tickets).toBe(3);
+    expect(persistedEvent.seatsAvailable).toBe(7);
+
+    await assertInventoryInvariant({ eventId: event.id, initialCapacity: 10 });
+  });
+
+  it('Scenario 4: preserves both seat restoration and administrative seat addition under concurrent execution', async () => {
+    const [user, admin, event] = await Promise.all([
+      createUserFixture(Role.USER, 'c4-usr'),
+      createUserFixture(Role.ADMIN, 'c4-adm'),
+      createEventRecord({ eventCode: 'EVT-CAN-CONC-4', seatsAvailable: 6 }),
+    ]);
+
+    const booking = await createConfirmedBookingFixture({
+      userId: user.id,
+      eventId: event.id,
+      tickets: 4,
+    });
+
+    const [cancelRes, addRes] = await Promise.all([
+      request(app)
+        .post(`/api/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${user.token}`),
+      request(app)
+        .post(`/api/events/${event.id}/add-seats`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ seats: 5 }),
+    ]);
+
+    expect(cancelRes.status).toBe(200);
+    expect(addRes.status).toBe(200);
+
+    const [dbBooking, dbEvent] = await Promise.all([
+      prisma.booking.findUniqueOrThrow({ where: { id: booking.id } }),
+      prisma.event.findUniqueOrThrow({ where: { id: event.id } }),
+    ]);
+
+    expect(dbBooking.status).toBe(BookingStatus.CANCELLED);
+    expect(dbEvent.seatsAvailable).toBe(15);
+
+    await assertInventoryInvariant({
+      eventId: event.id,
+      initialCapacity: 10,
+      seatsAdded: 5,
+    });
+  });
+
+  it('Scenario 5: coordinates concurrent cancellation and event soft deletion cleanly under either lock order', async () => {
+    const [user, admin, event] = await Promise.all([
+      createUserFixture(Role.USER, 'c5-usr'),
+      createUserFixture(Role.ADMIN, 'c5-adm'),
+      createEventRecord({ eventCode: 'EVT-CAN-CONC-5', seatsAvailable: 6 }),
+    ]);
+
+    const booking = await createConfirmedBookingFixture({
+      userId: user.id,
+      eventId: event.id,
+      tickets: 4,
+    });
+
+    const [cancelRes, deleteRes] = await Promise.all([
+      request(app)
+        .post(`/api/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${user.token}`),
+      request(app)
+        .delete(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${admin.token}`),
+    ]);
+
+    expect([cancelRes.status, deleteRes.status].some((s) => s >= 500)).toBe(
+      false,
+    );
+    expect(cancelRes.status).toBe(200);
+
+    const [dbBooking, dbEvent] = await Promise.all([
+      prisma.booking.findUniqueOrThrow({ where: { id: booking.id } }),
+      prisma.event.findUniqueOrThrow({ where: { id: event.id } }),
+    ]);
+
+    expect(dbBooking.status).toBe(BookingStatus.CANCELLED);
+    expect(dbEvent.seatsAvailable).toBe(10);
+
+    if (deleteRes.status === 200) {
+      // Outcome A: Cancellation committed first -> deletion succeeded afterward
+      expect(dbEvent.deletedAt).toBeInstanceOf(Date);
+    } else {
+      // Outcome B: Deletion ran first -> rejected with EVENT_HAS_ACTIVE_BOOKINGS, then cancellation succeeded
+      expect(deleteRes.status).toBe(409);
+      expect(deleteRes.body.error.code).toBe('EVENT_HAS_ACTIVE_BOOKINGS');
+      expect(dbEvent.deletedAt).toBeNull();
+    }
+
+    await assertInventoryInvariant({ eventId: event.id, initialCapacity: 10 });
+  });
+
+  it('Scenario 6: completes concurrent cancellation and future rescheduling while preserving booking snapshots', async () => {
+    const [user, admin, event] = await Promise.all([
+      createUserFixture(Role.USER, 'c6-usr'),
+      createUserFixture(Role.ADMIN, 'c6-adm'),
+      createEventRecord({
+        eventCode: 'EVT-CAN-CONC-6',
+        ticketPrice: '500.00',
+        seatsAvailable: 6,
+      }),
+    ]);
+
+    const booking = await createConfirmedBookingFixture({
+      userId: user.id,
+      eventId: event.id,
+      tickets: 4,
+      unitPrice: '500.00',
+    });
+
+    const newStartsAt = '2027-09-20T18:00:00.000Z';
+
+    const [cancelRes, updateRes] = await Promise.all([
+      request(app)
+        .post(`/api/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${user.token}`),
+      request(app)
+        .put(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ startsAt: newStartsAt }),
+    ]);
+
+    expect(cancelRes.status).toBe(200);
+    expect(updateRes.status).toBe(200);
+
+    const [dbBooking, dbEvent] = await Promise.all([
+      prisma.booking.findUniqueOrThrow({ where: { id: booking.id } }),
+      prisma.event.findUniqueOrThrow({ where: { id: event.id } }),
+    ]);
+
+    expect(dbBooking.status).toBe(BookingStatus.CANCELLED);
+    expect(dbBooking.tickets).toBe(4);
+    expect(dbBooking.unitPrice.toFixed(2)).toBe('500.00');
+    expect(dbBooking.totalPrice.toFixed(2)).toBe('2000.00');
+    expect(dbEvent.startsAt.toISOString()).toBe(newStartsAt);
+    expect(dbEvent.seatsAvailable).toBe(10);
+
+    await assertInventoryInvariant({ eventId: event.id, initialCapacity: 10 });
+  });
+
+  it('Scenario 7: blocks cancellation on the FOR UPDATE event lock and rejects without double-restoration if already cancelled while waiting', async () => {
+    const user = await createUserFixture(Role.USER, 'c7-usr');
+    const event = await createEventRecord({
+      eventCode: 'EVT-CAN-CONC-7',
+      seatsAvailable: 6,
+    });
+    const booking = await createConfirmedBookingFixture({
+      userId: user.id,
+      eventId: event.id,
+      tickets: 4,
+    });
+
+    const committedCancelledAt = new Date('2026-12-12T10:30:00.000Z');
+    const holderClient = new PrismaClient();
+    let signalReady!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      signalReady = resolve;
+    });
+    let signalRelease!: () => void;
+    const release = new Promise<void>((resolve) => {
+      signalRelease = resolve;
+    });
+    let holderPid = 0;
+
+    const safetyTimeout = setTimeout(() => signalRelease(), 6000);
+    try {
+      const holderTx = holderClient.$transaction(async (tx) => {
+        const pidRows = await tx.$queryRaw<Array<{ pid: number }>>`
+          SELECT pg_backend_pid() AS pid
+        `;
+        holderPid = pidRows[0].pid;
+        await tx.$queryRaw`
+          SELECT id FROM events WHERE id = ${event.id}::uuid FOR UPDATE
+        `;
+        signalReady();
+
+        await release;
+
+        await tx.booking.update({
+          where: { id: booking.id },
+          data: {
+            status: BookingStatus.CANCELLED,
+            cancelledAt: committedCancelledAt,
+          },
+        });
+        await tx.event.update({
+          where: { id: event.id },
+          data: { seatsAvailable: 10 },
+        });
+      });
+
+      await ready;
+
+      let settled = false;
+      const cancelPromise = request(app)
+        .post(`/api/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .then((res) => {
+          settled = true;
+          return res;
+        });
+
+      const lockInfo = await waitForBlockingLock(holderPid);
+      expect(lockInfo.pid).not.toBe(holderPid);
+      expect(settled).toBe(false);
+
+      signalRelease();
+      await holderTx;
+
+      const res = await cancelPromise;
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('BOOKING_ALREADY_CANCELLED');
+
+      const [dbBooking, dbEvent] = await Promise.all([
+        prisma.booking.findUniqueOrThrow({ where: { id: booking.id } }),
+        prisma.event.findUniqueOrThrow({ where: { id: event.id } }),
+      ]);
+      expect(dbBooking.status).toBe(BookingStatus.CANCELLED);
+      expect(dbBooking.cancelledAt?.toISOString()).toBe(
+        committedCancelledAt.toISOString(),
+      );
+      expect(dbEvent.seatsAvailable).toBe(10);
+
+      await assertInventoryInvariant({
+        eventId: event.id,
+        initialCapacity: 10,
+      });
+    } finally {
+      clearTimeout(safetyTimeout);
+      signalRelease();
+      await holderClient.$disconnect();
+    }
+  });
+
+  it('Scenario 8: rejects a waiting cancellation with 409 EVENT_ALREADY_STARTED when the event starts while waiting on the lock', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: new Date('2026-12-12T11:59:55.000Z'),
+    });
+
+    const user = await createUserFixture(Role.USER, 'c8-usr');
+    const event = await createEventRecord({
+      eventCode: 'EVT-CAN-CONC-8',
+      startsAt: new Date('2026-12-12T12:00:00.000Z'),
+      seatsAvailable: 6,
+    });
+    const booking = await createConfirmedBookingFixture({
+      userId: user.id,
+      eventId: event.id,
+      tickets: 4,
+    });
+
+    const holderClient = new PrismaClient();
+    let signalReady!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      signalReady = resolve;
+    });
+    let signalRelease!: () => void;
+    const release = new Promise<void>((resolve) => {
+      signalRelease = resolve;
+    });
+    let holderPid = 0;
+
+    const safetyTimeout = setTimeout(() => signalRelease(), 6000);
+    try {
+      const holderTx = holderClient.$transaction(async (tx) => {
+        const pidRows = await tx.$queryRaw<Array<{ pid: number }>>`
+          SELECT pg_backend_pid() AS pid
+        `;
+        holderPid = pidRows[0].pid;
+        await tx.$queryRaw`
+          SELECT id FROM events WHERE id = ${event.id}::uuid FOR UPDATE
+        `;
+        signalReady();
+        await release;
+      });
+
+      await ready;
+
+      let settled = false;
+      const cancelPromise = request(app)
+        .post(`/api/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .then((res) => {
+          settled = true;
+          return res;
+        });
+
+      await waitForBlockingLock(holderPid);
+      expect(settled).toBe(false);
+
+      vi.setSystemTime(new Date('2026-12-12T12:00:00.000Z'));
+
+      signalRelease();
+      await holderTx;
+
+      const res = await cancelPromise;
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('EVENT_ALREADY_STARTED');
+
+      const [dbBooking, dbEvent] = await Promise.all([
+        prisma.booking.findUniqueOrThrow({ where: { id: booking.id } }),
+        prisma.event.findUniqueOrThrow({ where: { id: event.id } }),
+      ]);
+      expect(dbBooking.status).toBe(BookingStatus.CONFIRMED);
+      expect(dbBooking.cancelledAt).toBeNull();
+      expect(dbEvent.seatsAvailable).toBe(6);
+
+      await assertInventoryInvariant({
+        eventId: event.id,
+        initialCapacity: 10,
+      });
+    } finally {
+      clearTimeout(safetyTimeout);
+      signalRelease();
+      await holderClient.$disconnect();
+    }
   });
 });
