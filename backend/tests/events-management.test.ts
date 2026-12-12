@@ -687,6 +687,13 @@ describe('Event Management Endpoints (Phase 3)', () => {
       expect(reschedulePastRes.status).toBe(400);
       expect(reschedulePastRes.body.error.code).toBe('INVALID_EVENT_DATE');
 
+      const upcomingAfterPastReject = await prisma.event.findUnique({
+        where: { id: upcoming.id },
+      });
+      expect(upcomingAfterPastReject?.startsAt.toISOString()).toBe(
+        '2027-02-10T12:30:00.000Z',
+      );
+
       const rescheduleElapsedTodayRes = await request(app)
         .put(`/api/events/${upcoming.id}`)
         .set('Authorization', `Bearer ${admin.token}`)
@@ -694,6 +701,13 @@ describe('Event Management Endpoints (Phase 3)', () => {
       expect(rescheduleElapsedTodayRes.status).toBe(400);
       expect(rescheduleElapsedTodayRes.body.error.code).toBe(
         'INVALID_EVENT_DATE',
+      );
+
+      const upcomingAfterTodayReject = await prisma.event.findUnique({
+        where: { id: upcoming.id },
+      });
+      expect(upcomingAfterTodayReject?.startsAt.toISOString()).toBe(
+        '2027-02-10T12:30:00.000Z',
       );
 
       const pastEvent = await createEventRecord({
@@ -732,6 +746,67 @@ describe('Event Management Endpoints (Phase 3)', () => {
       expect(pastRescheduleFutureRes.status).toBe(200);
       expect(pastRescheduleFutureRes.body.data.event.startsAt).toBe(
         '2027-04-01T10:00:00.000Z',
+      );
+    });
+
+    it('rejects moving a past event to another past date and preserves existing startsAt in PostgreSQL on rejected reschedules', async () => {
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: new Date('2026-12-12T12:00:00.000Z'),
+      });
+      const admin = await createUserFixture(
+        Role.ADMIN,
+        'update-past-to-past-adm',
+      );
+
+      const originalPastStart = new Date('2026-12-01T12:30:00.000Z');
+      const pastEvent = await createEventRecord({
+        eventCode: 'EVT-PAST-TO-PAST',
+        startsAt: originalPastStart,
+      });
+
+      const moveToEarlierPastRes = await request(app)
+        .put(`/api/events/${pastEvent.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ startsAt: '2026-11-20T12:30:00.000Z' });
+      expect(moveToEarlierPastRes.status).toBe(400);
+      expect(moveToEarlierPastRes.body.error.code).toBe('INVALID_EVENT_DATE');
+
+      const dbAfterEarlierPast = await prisma.event.findUnique({
+        where: { id: pastEvent.id },
+      });
+      expect(dbAfterEarlierPast?.startsAt.toISOString()).toBe(
+        originalPastStart.toISOString(),
+      );
+
+      const moveToLaterPastRes = await request(app)
+        .put(`/api/events/${pastEvent.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ startsAt: '2026-12-10T12:30:00.000Z' });
+      expect(moveToLaterPastRes.status).toBe(400);
+      expect(moveToLaterPastRes.body.error.code).toBe('INVALID_EVENT_DATE');
+
+      const dbAfterLaterPast = await prisma.event.findUnique({
+        where: { id: pastEvent.id },
+      });
+      expect(dbAfterLaterPast?.startsAt.toISOString()).toBe(
+        originalPastStart.toISOString(),
+      );
+
+      const moveToCurrentInstantRes = await request(app)
+        .put(`/api/events/${pastEvent.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ startsAt: '2026-12-12T12:00:00.000Z' });
+      expect(moveToCurrentInstantRes.status).toBe(400);
+      expect(moveToCurrentInstantRes.body.error.code).toBe(
+        'INVALID_EVENT_DATE',
+      );
+
+      const dbAfterCurrentInstant = await prisma.event.findUnique({
+        where: { id: pastEvent.id },
+      });
+      expect(dbAfterCurrentInstant?.startsAt.toISOString()).toBe(
+        originalPastStart.toISOString(),
       );
     });
 
