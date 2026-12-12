@@ -122,7 +122,9 @@ export function LoginPage() {
               }
             }}
             aria-invalid={Boolean(fieldErrors.email)}
-            aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
+            aria-describedby={
+              fieldErrors.email ? 'login-email-error' : undefined
+            }
             disabled={isSubmitting}
           />
           {fieldErrors.email ? (

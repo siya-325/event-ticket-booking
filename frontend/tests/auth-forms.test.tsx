@@ -195,9 +195,7 @@ describe('LoginPage (Cycle E)', () => {
 
     const submitButton = screen.getByRole('button', { name: /sign in/i });
     await user.click(submitButton);
-    expect(
-      screen.getByRole('button', { name: /signing in/i }),
-    ).toBeDisabled();
+    expect(screen.getByRole('button', { name: /signing in/i })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: /signing in/i }));
     expect(mockedLogin).toHaveBeenCalledTimes(3);
 
@@ -247,7 +245,7 @@ describe('RegisterPage (Cycle E)', () => {
       'alice@example.com',
     );
     await user.type(screen.getByLabelText(/^password$/i), 'short');
-    await user.type(screen.getByLabelText(/confirm password/i), 'mismatch');
+    await user.type(screen.getByLabelText(/^confirm password$/i), 'mismatch');
     await user.click(screen.getByRole('button', { name: /create account/i }));
 
     expect(
@@ -261,7 +259,7 @@ describe('RegisterPage (Cycle E)', () => {
 
     // Multi-byte UTF-8 test: 19 four-byte emojis = 76 bytes (> 72 UTF-8 bytes)
     const passwordInput = screen.getByLabelText(/^password$/i);
-    const confirmInput = screen.getByLabelText(/confirm password/i);
+    const confirmInput = screen.getByLabelText(/^confirm password$/i);
     await user.clear(screen.getByLabelText(/full name/i));
     await user.type(screen.getByLabelText(/full name/i), 'Alice Example');
     await user.clear(passwordInput);
@@ -304,16 +302,21 @@ describe('RegisterPage (Cycle E)', () => {
     );
     await user.type(screen.getByLabelText(/^password$/i), '  Password@123  ');
     await user.type(
-      screen.getByLabelText(/confirm password/i),
+      screen.getByLabelText(/^confirm password$/i),
       '  Password@123  ',
     );
     await user.click(screen.getByRole('button', { name: /create account/i }));
 
     await waitFor(() => {
       expect(
-        screen.getByText(/an account with this email already exists/i),
-      ).toBeInTheDocument();
+        screen.getAllByText(/an account with this email already exists/i)
+          .length,
+      ).toBeGreaterThanOrEqual(1);
     });
+    expect(screen.getByLabelText(/email address/i)).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
 
     expect(mockedRegister).toHaveBeenCalledTimes(1);
     const firstPayload = mockedRegister.mock.calls[0][0];
