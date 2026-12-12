@@ -74,9 +74,18 @@ cp .env.example .env
 cp .env.test.example .env.test
 ```
 
-Update `backend/.env` with your local `event_dev_user` password (for both `DATABASE_URL` and `SHADOW_DATABASE_URL`) and a securely generated `JWT_SECRET` (at least 32 UTF-8 bytes; generate with `openssl rand -hex 32`).
+Update `backend/.env` with your local `event_dev_user` password (for both `DATABASE_URL` and `SHADOW_DATABASE_URL`), `CORS_ORIGIN=http://localhost:5173`, and a securely generated `JWT_SECRET` (at least 32 UTF-8 bytes; generate with `openssl rand -hex 32`).
 
-Update `backend/.env.test` with your local `event_test_user` password (`DATABASE_URL`) and a separate test-only `JWT_SECRET` (also generated with `openssl rand -hex 32`).
+Update `backend/.env.test` with your local `event_test_user` password (`DATABASE_URL`), `CORS_ORIGIN=http://localhost:5173`, and a separate test-only `JWT_SECRET` (also generated with `openssl rand -hex 32`).
+
+For the frontend, copy `frontend/.env.example` to `frontend/.env` if customizing the API URL:
+
+```bash
+cd frontend
+cp .env.example .env
+```
+
+`frontend/.env.example` defines `VITE_API_BASE_URL=http://localhost:4000/api` (public client-side configuration). Never place `JWT_SECRET`, database credentials, or backend secrets in any `VITE_*` variable.
 
 > Minimum byte length alone does not guarantee adequate secret entropy—always use a cryptographically random secret and never commit `backend/.env` or `backend/.env.test` to version control.
 
@@ -141,6 +150,23 @@ Additional quality checks in `backend/`:
 
 ```bash
 npm run build
+npm run lint
+npm run format:check
+```
+
+From the `frontend/` directory:
+
+```bash
+# Run frontend automated component and unit tests
+npm test
+
+# Run frontend tests with coverage report
+npm run test:coverage
+
+# Type-check and build production bundle
+npm run build
+
+# Lint and check formatting
 npm run lint
 npm run format:check
 ```
@@ -441,6 +467,36 @@ Example HTTP `200` response:
   - Cancellation vs. event soft deletion: both orders handled cleanly (`200` + `200` soft-deleted, or `409 EVENT_HAS_ACTIVE_BOOKINGS` + `200` cancelled), seats restored once.
   - Cancellation vs. event future rescheduling: both succeed (`200`), updated `startsAt` applied and booking price/ticket snapshots preserved.
   - Deterministic PostgreSQL lock contention (`pg_stat_activity` + `pg_blocking_pids`): verified waiting cancellations block on the `FOR UPDATE` event lock, reject with `409 BOOKING_ALREADY_CANCELLED` without double-restoring seats if already cancelled while waiting, and reject with `409 EVENT_ALREADY_STARTED` if the event reaches its start time while waiting.
+
+## Frontend Application (Phase 5A)
+
+The React + Vite + TypeScript client (**Evently**) uses Tailwind CSS, Base UI-compatible shadcn/ui components, Lucide React icons, React Router, and Axios. See [docs/api-contracts.md](docs/api-contracts.md) for the verified backend API contracts used by the frontend.
+
+### Connectivity & CORS Configuration
+
+- **Frontend Origin:** `http://localhost:5173` (configured with `strictPort: true` in `frontend/vite.config.ts` so Vite never silently shifts ports).
+- **Backend API Base URL:** `http://localhost:4000/api` (configured via `VITE_API_BASE_URL` in `frontend/.env.example`).
+- **Backend CORS (`backend/src/config/cors.ts`):** Validates explicit `http:`/`https:` origins from `CORS_ORIGIN` (default `http://localhost:5173`), permits `GET`, `POST`, `PUT`, `DELETE`, `OPTIONS` and `Authorization`, `Content-Type` headers, handles `OPTIONS` preflight before authentication middleware, and keeps `credentials: false` because authentication uses `Authorization: Bearer <token>` headers rather than cookies.
+- **Origin Distinction:** `http://localhost:5173` and `http://127.0.0.1:5173` are distinct browser origins; open the frontend at `http://localhost:5173` to match `CORS_ORIGIN`.
+
+### Authentication Flow, Session Restoration & Protected Routing
+
+- **Authentication & Storage:** `POST /api/auth/login` and `POST /api/auth/register` return `{ user, token }`. The JWT access token is stored in `sessionStorage` (`evently_access_token`) and attached to protected API requests via `Authorization: Bearer <token>`.
+- **Security Trade-Offs:** `sessionStorage` scopes the token to the active browser tab/session, unlike `localStorage`, and avoids CSRF surface compared to cookie sessions. However, any JavaScript-accessible storage (`sessionStorage`) remains exposed if an XSS vulnerability exists; React JSX text escaping and avoiding `dangerouslySetInnerHTML` are baseline hygiene rather than a complete defense against XSS.
+- **Session Restoration:** On startup, if a token exists in `sessionStorage`, `AuthContext` calls `GET /api/auth/me` to restore the verified `User` (including authoritative `role` from PostgreSQL). Invalid/expired (`401`) tokens clear `sessionStorage`; recoverable network/server errors show a retry state.
+- **Routing (`frontend/src/App.tsx`):**
+  - `/login` and `/register` (`GuestRoute` — redirects authenticated users to `/`)
+  - `/` (`DiscoverEventsPage`) and `/my-bookings` (`MyBookingsPage`) (`ProtectedRoute`)
+  - `/admin` (`AdminEventsPage`) (`AdminRoute` — requires `role === 'ADMIN'`; regular `USER` accounts see an Access Denied screen)
+  - `*` (`NotFoundPage`)
+
+### Current Frontend Implementation Scope
+
+- **Implemented (Phase 5A):** Design system, shared Axios client and error normalization, `sessionStorage` persistence, `AuthContext`, `ProtectedRoute`/`AdminRoute`/`GuestRoute`, Login and Registration pages connected to the live backend, responsive navbar/profile menu/mobile drawer, and `NotFoundPage`.
+- **Not Yet Implemented (Development Placeholders Only):**
+  - **Phase 5B:** Event discovery listing, search/filters, and ticket booking.
+  - **Phase 5C:** My Bookings history table/cards and booking cancellation.
+  - **Phase 5D:** Administrator event creation, editing, seat addition, and soft deletion.
 
 ## My AI Usage
 
