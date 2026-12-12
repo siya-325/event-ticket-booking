@@ -399,6 +399,8 @@ Example HTTP `200` response:
 
 ### Booking Cancellation (`POST /api/bookings/:id/cancel`)
 
+No request body is required (accepts an absent body or `{}`).
+
 Example HTTP `200` response:
 
 ```json
@@ -422,9 +424,11 @@ Example HTTP `200` response:
 }
 ```
 
+- **Full-Booking Cancellation Only:** Cancels the entire `CONFIRMED` booking and restores the exact stored `booking.tickets` quantity; partial cancellation, physical booking deletion, and replacement booking records are not supported.
 - **Input & Ownership Enforcement:** Accepts an absent request body or `{}` and rejects unsupported body fields, non-object bodies, unsupported query parameters, or invalid booking UUIDs with `400 VALIDATION_ERROR`. Returns `404 BOOKING_NOT_FOUND` for nonexistent bookings and `403 FORBIDDEN` when another user—including an `ADMIN`—attempts to cancel a booking they do not own.
-- **Business Rules & Error Codes:** Inside the event-locked PostgreSQL transaction, rejects already-cancelled bookings (`409 BOOKING_ALREADY_CANCELLED`), bookings for soft-deleted or unavailable events (`409 EVENT_UNAVAILABLE`), events whose `startsAt <= now` (`409 EVENT_ALREADY_STARTED`), and defensive `INT4` overflow restorations (`409 SEAT_CAPACITY_LIMIT_EXCEEDED`).
-- **Transactional Atomicity & Historical Integrity:** Conditionally transitions the `Booking` row (`status = CANCELLED`, `cancelledAt = now`) and increments `event.seatsAvailable` by `booking.tickets` inside one `prisma.$transaction`, keeping `tickets`, `unitPrice`, `totalPrice`, and `bookedAt` unchanged and rolling back completely if either update fails.
+- **Business Rules & Error Codes:** Inside the event-locked PostgreSQL transaction, rejects already-cancelled bookings (`409 BOOKING_ALREADY_CANCELLED`), bookings for soft-deleted or unavailable events (`409 EVENT_UNAVAILABLE`), events whose `startsAt <= now` (`409 EVENT_ALREADY_STARTED`), and defensive `INT4` overflow restorations (`409 SEAT_CAPACITY_LIMIT_EXCEEDED`). Same-day cancellation before `startsAt` and free-event booking cancellation are permitted.
+- **Rescheduling Consequence:** Because both `canCancel` and `POST /api/bookings/:id/cancel` evaluate the event's current `startsAt`, rescheduling a past event into the future via `PUT /api/events/:id` makes its historical `CONFIRMED` bookings eligible for cancellation again.
+- **Transactional Atomicity, Inventory Invariant & Historical Integrity:** Conditionally transitions the `Booking` row (`status = CANCELLED`, `cancelledAt = now`) and increments `event.seatsAvailable` by `booking.tickets` inside one `prisma.$transaction`, preserving the inventory invariant (`seatsAvailable + confirmed ticket quantities = initial capacity + seats added`), keeping `tickets`, `unitPrice`, `totalPrice`, and `bookedAt` unchanged, and rolling back completely if either update fails.
 
 ### Concurrent Cancellation Behaviour
 
