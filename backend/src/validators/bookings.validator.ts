@@ -7,4 +7,6 @@ export const bookEventSchema = z
   })
   .strict();
 
+export const bookingHistoryQuerySchema = z.object({}).strict();
+
 export type BookEventInput = z.infer<typeof bookEventSchema>;

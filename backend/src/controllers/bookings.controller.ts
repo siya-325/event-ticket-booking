@@ -1,8 +1,23 @@
 import type { Request, Response } from 'express';
-import { bookEventTickets } from '../services/bookings.service';
+import {
+  bookEventTickets,
+  getUserBookingHistory,
+} from '../services/bookings.service';
 import { AppError, sendSuccess } from '../utils/app-error';
 import type { BookEventInput } from '../validators/bookings.validator';
 import type { EventIdParams } from '../validators/events.validator';
+
+export async function getMyBookingsHandler(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  if (!req.user) {
+    throw new AppError(401, 'UNAUTHORIZED', 'Authentication is required.');
+  }
+
+  const result = await getUserBookingHistory(req.user.id);
+  sendSuccess(res, 200, 'Bookings retrieved successfully.', result);
+}
 
 export async function bookEventHandler(
   req: Request,

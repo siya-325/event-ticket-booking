@@ -4,6 +4,7 @@ import express, { type Request, type Response } from 'express';
 import { getJwtConfig } from './config/env';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware';
 import authRouter from './routes/auth.routes';
+import bookingsRouter from './routes/bookings.routes';
 import eventsRouter from './routes/events.routes';
 
 if (process.env.NODE_ENV !== 'test') {
@@ -31,6 +32,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
 });
 
 app.use('/api/auth', authRouter);
+app.use('/api/bookings', bookingsRouter);
 app.use('/api/events', eventsRouter);
 
 app.use(notFoundHandler);

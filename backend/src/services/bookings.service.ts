@@ -25,6 +25,26 @@ export interface BookEventResult {
   seatsAvailable: number;
 }
 
+export interface SerializedBookingHistoryEvent {
+  id: string;
+  eventCode: string;
+  name: string;
+  venue: string;
+  category: string;
+  startsAt: string;
+  deletedAt: string | null;
+}
+
+export interface SerializedBookingHistoryItem extends SerializedBooking {
+  canCancel: boolean;
+  event: SerializedBookingHistoryEvent;
+}
+
+export interface BookingHistoryResult {
+  bookings: SerializedBookingHistoryItem[];
+  total: number;
+}
+
 function serializeBooking(booking: Booking): SerializedBooking {
   return {
     id: booking.id,
@@ -36,6 +56,69 @@ function serializeBooking(booking: Booking): SerializedBooking {
     status: booking.status,
     bookedAt: booking.bookedAt.toISOString(),
     cancelledAt: booking.cancelledAt ? booking.cancelledAt.toISOString() : null,
+  };
+}
+
+/**
+ * Returns all historical and upcoming bookings owned by the authenticated user.
+ */
+export async function getUserBookingHistory(
+  userId: string,
+): Promise<BookingHistoryResult> {
+  const nowMs = Date.now();
+  const bookings = await prisma.booking.findMany({
+    where: { userId },
+    orderBy: [{ bookedAt: 'desc' }, { id: 'desc' }],
+    select: {
+      id: true,
+      userId: true,
+      eventId: true,
+      tickets: true,
+      unitPrice: true,
+      totalPrice: true,
+      status: true,
+      bookedAt: true,
+      cancelledAt: true,
+      event: {
+        select: {
+          id: true,
+          eventCode: true,
+          name: true,
+          venue: true,
+          category: true,
+          startsAt: true,
+          deletedAt: true,
+        },
+      },
+    },
+  });
+
+  const serializedBookings = bookings.map((record) => {
+    const canCancel =
+      record.status === BookingStatus.CONFIRMED &&
+      record.event.deletedAt === null &&
+      record.event.startsAt.getTime() > nowMs;
+
+    return {
+      ...serializeBooking(record),
+      canCancel,
+      event: {
+        id: record.event.id,
+        eventCode: record.event.eventCode,
+        name: record.event.name,
+        venue: record.event.venue,
+        category: record.event.category,
+        startsAt: record.event.startsAt.toISOString(),
+        deletedAt: record.event.deletedAt
+          ? record.event.deletedAt.toISOString()
+          : null,
+      },
+    };
+  });
+
+  return {
+    bookings: serializedBookings,
+    total: serializedBookings.length,
   };
 }
 
