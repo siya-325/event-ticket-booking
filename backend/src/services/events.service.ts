@@ -2,12 +2,7 @@ import { BookingStatus, Prisma, Role, type Event } from '@prisma/client';
 import { lockEventRowForUpdate } from '../lib/event-lock';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../utils/app-error';
-import type {
-  CreateEventInput,
-  ListEventsQuery,
-  SearchEventsQuery,
-  UpdateEventInput,
-} from '../validators/events.validator';
+import { MAX_PG_INT4, type CreateEventInput, type ListEventsQuery, type SearchEventsQuery, type UpdateEventInput } from '../validators/events.validator';
 
 export interface SerializedEvent {
   id: string;
@@ -332,5 +327,75 @@ export async function deleteEvent(eventId: string): Promise<void> {
       where: { id: eventId },
       data: { deletedAt: now },
     });
+  });
+}
+
+export interface AddSeatsResult {
+  eventId: string;
+  seatsAdded: number;
+  seatsAvailable: number;
+}
+
+/**
+ * Adds seats to an upcoming non-deleted event under a PostgreSQL FOR UPDATE row lock
+ * while enforcing INT4 bounds across available and confirmed ticket capacity.
+ */
+export async function addEventSeats(
+  eventId: string,
+  seats: number,
+): Promise<AddSeatsResult> {
+  return prisma.$transaction(async (tx) => {
+    const existing = await loadLockedActiveEvent(tx, eventId);
+    const now = new Date();
+
+    if (existing.startsAt.getTime() <= now.getTime()) {
+      throw eventAlreadyStartedError(
+        'Cannot add seats to an event that has already started.',
+      );
+    }
+
+    const confirmedAggregate = await tx.booking.aggregate({
+      where: {
+        eventId,
+        status: BookingStatus.CONFIRMED,
+      },
+      _sum: {
+        tickets: true,
+      },
+    });
+
+    const confirmedTickets = confirmedAggregate._sum.tickets ?? 0;
+    const maxCapacity = BigInt(MAX_PG_INT4);
+    const projectedAvailable = BigInt(existing.seatsAvailable) + BigInt(seats);
+    const projectedTotalCapacity =
+      projectedAvailable + BigInt(confirmedTickets);
+
+    if (
+      projectedAvailable > maxCapacity ||
+      projectedTotalCapacity > maxCapacity
+    ) {
+      throw new AppError(
+        409,
+        'SEAT_CAPACITY_LIMIT_EXCEEDED',
+        'Adding seats would exceed the maximum supported event seat capacity.',
+      );
+    }
+
+    const updated = await tx.event.update({
+      where: { id: eventId },
+      data: {
+        seatsAvailable: { increment: seats },
+      },
+      select: {
+        id: true,
+        seatsAvailable: true,
+      },
+    });
+
+    return {
+      eventId: updated.id,
+      seatsAdded: seats,
+      seatsAvailable: updated.seatsAvailable,
+    };
   });
 }

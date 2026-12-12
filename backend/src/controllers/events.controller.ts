@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import {
+  addEventSeats,
   createEvent,
   deleteEvent,
   listEvents,
@@ -8,6 +9,7 @@ import {
 } from '../services/events.service';
 import { AppError, sendSuccess } from '../utils/app-error';
 import type {
+  AddSeatsInput,
   CreateEventInput,
   EventIdParams,
   ListEventsQuery,
@@ -72,4 +74,14 @@ export async function deleteEventHandler(
     success: true,
     message: 'Event deleted successfully.',
   });
+}
+
+export async function addSeatsHandler(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const { id } = req.params as EventIdParams;
+  const { seats } = req.body as AddSeatsInput;
+  const result = await addEventSeats(id, seats);
+  sendSuccess(res, 200, 'Seats added successfully.', result);
 }

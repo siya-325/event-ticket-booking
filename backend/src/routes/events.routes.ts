@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { bookEventHandler } from '../controllers/bookings.controller';
 import {
+  addSeatsHandler,
   createEventHandler,
   deleteEventHandler,
   listEventsHandler,
@@ -16,6 +17,7 @@ import {
 import { asyncHandler } from '../utils/async-handler';
 import { bookEventSchema } from '../validators/bookings.validator';
 import {
+  addSeatsSchema,
   createEventSchema,
   eventIdParamsSchema,
   listEventsQuerySchema,
@@ -66,6 +68,14 @@ eventsRouter.post(
   validateParams(eventIdParamsSchema),
   validateBody(bookEventSchema),
   asyncHandler(bookEventHandler),
+);
+
+eventsRouter.post(
+  '/:id/add-seats',
+  requireAdmin,
+  validateParams(eventIdParamsSchema),
+  validateBody(addSeatsSchema),
+  asyncHandler(addSeatsHandler),
 );
 
 export default eventsRouter;

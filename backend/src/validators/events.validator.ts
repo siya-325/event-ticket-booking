@@ -4,6 +4,24 @@ import { z } from 'zod';
 export const MAX_PG_INT4 = 2_147_483_647;
 const MAX_DECIMAL_10_2 = 99_999_999.99;
 
+/**
+ * Creates a strict Zod validator for positive PostgreSQL INT4 quantities.
+ */
+export function createPositivePgIntSchema(fieldLabel: string) {
+  return z
+    .number({
+      required_error: `${fieldLabel} is required.`,
+      invalid_type_error: `${fieldLabel} must be a whole JSON number.`,
+    })
+    .finite(`${fieldLabel} must be a finite JSON number.`)
+    .int(`${fieldLabel} must be a whole number.`)
+    .min(1, `${fieldLabel} must be at least 1.`)
+    .max(
+      MAX_PG_INT4,
+      `${fieldLabel} exceeds the supported integer column limit.`,
+    );
+}
+
 const ISO_8601_WITH_TZ_REGEX =
   /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:([Zz])|([+-])(\d{2}):(\d{2}))$/;
 
@@ -174,9 +192,16 @@ export const eventIdParamsSchema = z
   })
   .strict();
 
+export const addSeatsSchema = z
+  .object({
+    seats: createPositivePgIntSchema('Seats'),
+  })
+  .strict();
+
 export type CreateEventInput = z.infer<typeof createEventSchema>;
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;
 export type EventIdParams = z.infer<typeof eventIdParamsSchema>;
+export type AddSeatsInput = z.infer<typeof addSeatsSchema>;
 
 const CALENDAR_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DECIMAL_QUERY_REGEX = /^\d{1,8}(?:\.\d{1,2})?$/;
