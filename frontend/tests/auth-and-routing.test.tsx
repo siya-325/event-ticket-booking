@@ -85,14 +85,17 @@ function AuthTestHarness() {
     <div>
       <LocationProbe />
       <div data-testid="auth-status">
-        {isAuthenticated ? `authenticated:${user?.email}:${user?.role}` : 'guest'}
+        {isAuthenticated
+          ? `authenticated:${user?.email}:${user?.role}`
+          : 'guest'}
       </div>
       <button
         type="button"
         onClick={() => {
-          void login({ email: 'user@example.com', password: 'User@12345' }).catch(
-            () => undefined,
-          );
+          void login({
+            email: 'user@example.com',
+            password: 'User@12345',
+          }).catch(() => undefined);
         }}
       >
         Trigger Login
@@ -134,7 +137,10 @@ function renderRoutedApp(initialEntries: string[] = ['/']) {
             />
           </Route>
           <Route element={<AdminRoute />}>
-            <Route path="/admin" element={<div>Admin Manage Events Page</div>} />
+            <Route
+              path="/admin"
+              element={<div>Admin Manage Events Page</div>}
+            />
           </Route>
         </Routes>
       </AuthProvider>
