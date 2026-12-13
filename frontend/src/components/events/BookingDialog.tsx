@@ -9,6 +9,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -171,6 +172,7 @@ export function BookingDialog({
   onRefreshDiscovery,
 }: BookingDialogProps) {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [quantityInput, setQuantityInput] = useState('1');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
@@ -399,7 +401,7 @@ export function BookingDialog({
       } else if (normalized.kind !== 'unauthorized') {
         setIsUncertainOutcome(true);
         setDialogError(
-          "We couldn't confirm the outcome of your booking. Please verify your booking before attempting another request.",
+          "We couldn't confirm the outcome of your booking. Please check My Bookings before attempting another booking.",
         );
         void onRefreshDiscovery();
       }
@@ -417,6 +419,11 @@ export function BookingDialog({
     } finally {
       setIsRetryingRevalidation(false);
     }
+  }
+
+  function handleViewMyBookings() {
+    onOpenChange(false);
+    navigate('/my-bookings');
   }
 
   return (
@@ -503,6 +510,14 @@ export function BookingDialog({
             <DialogFooter>
               <Button
                 type="button"
+                variant="outline"
+                onClick={handleViewMyBookings}
+                className="w-full sm:w-auto"
+              >
+                View My Bookings
+              </Button>
+              <Button
+                type="button"
                 onClick={() => onOpenChange(false)}
                 className="w-full sm:w-auto"
               >
@@ -558,7 +573,19 @@ export function BookingDialog({
               <Alert variant="destructive">
                 <AlertCircle className="h-4 w-4" aria-hidden="true" />
                 <AlertTitle>Booking notice</AlertTitle>
-                <AlertDescription>{dialogError}</AlertDescription>
+                <AlertDescription className="space-y-2">
+                  <p>{dialogError}</p>
+                  {isUncertainOutcome ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleViewMyBookings}
+                    >
+                      Check My Bookings
+                    </Button>
+                  ) : null}
+                </AlertDescription>
               </Alert>
             ) : null}
 

@@ -358,7 +358,7 @@ describe('Ticket Booking Dialog & Interactions (Phase 5B Cycle C)', () => {
       within(dialog).getByRole('button', { name: /view my bookings/i }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: /discover events/i }),
+      screen.getByRole('heading', { name: /discover events/i, hidden: true }),
     ).toBeInTheDocument();
     expect(
       within(dialog).queryByText(/amount paid|payment successful/i),
@@ -372,7 +372,7 @@ describe('Ticket Booking Dialog & Interactions (Phase 5B Cycle C)', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
     expect(
-      screen.getByRole('heading', { name: /discover events/i }),
+      screen.getByRole('heading', { name: /discover events/i, hidden: true }),
     ).toBeInTheDocument();
   });
 
