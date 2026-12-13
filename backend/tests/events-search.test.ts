@@ -1,4 +1,4 @@
-import { Prisma, Role } from '@prisma/client';
+import { BookingStatus, Prisma, Role } from '@prisma/client';
 import request from 'supertest';
 import {
   afterAll,
@@ -754,6 +754,148 @@ describe('Event Listing and Search Endpoints (Phase 3)', () => {
           (e: { eventCode: string }) => e.eventCode,
         ),
       ).toEqual(['EVT-PAST', 'EVT-NOW', 'EVT-FUTURE']);
+    });
+
+    it('verifies full administrator vs user authorization matrix for upcoming, sold-out, past, exact-now, booked, and soft-deleted events', async () => {
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: new Date('2026-12-12T12:00:00.000Z'),
+      });
+      const user = await createUserFixture(Role.USER, 'matrix-user');
+      const admin = await createUserFixture(Role.ADMIN, 'matrix-admin');
+
+      const pastEvent = await createEventFixture({
+        eventCode: 'EVT-MTX-PAST',
+        name: 'Winter Jazz Archive',
+        category: 'Jazz',
+        startsAt: '2026-12-01T10:00:00.000Z',
+        seatsAvailable: 25,
+        ticketPrice: '500.00',
+      });
+      await createEventFixture({
+        eventCode: 'EVT-MTX-PAST-SO',
+        name: 'Sold Out Past Jazz',
+        category: 'Jazz',
+        startsAt: '2026-12-05T10:00:00.000Z',
+        seatsAvailable: 0,
+        ticketPrice: '750.00',
+      });
+      await createEventFixture({
+        eventCode: 'EVT-MTX-NOW',
+        name: 'Exact Start Jazz',
+        category: 'Jazz',
+        startsAt: '2026-12-12T12:00:00.000Z',
+        seatsAvailable: 10,
+        ticketPrice: '400.00',
+      });
+      await createEventFixture({
+        eventCode: 'EVT-MTX-UP',
+        name: 'Upcoming Jazz Night',
+        category: 'Jazz',
+        startsAt: '2027-01-10T10:00:00.000Z',
+        seatsAvailable: 40,
+        ticketPrice: '600.00',
+      });
+      await createEventFixture({
+        eventCode: 'EVT-MTX-UP-SO',
+        name: 'Upcoming Sold Out Jazz',
+        category: 'Jazz',
+        startsAt: '2027-01-15T10:00:00.000Z',
+        seatsAvailable: 0,
+        ticketPrice: '800.00',
+      });
+      await createEventFixture({
+        eventCode: 'EVT-MTX-DEL',
+        name: 'Deleted Jazz Gala',
+        category: 'Jazz',
+        startsAt: '2026-12-03T10:00:00.000Z',
+        seatsAvailable: 15,
+        deletedAt: new Date('2026-12-04T00:00:00.000Z'),
+      });
+
+      await prisma.booking.create({
+        data: {
+          userId: user.id,
+          eventId: pastEvent.id,
+          tickets: 2,
+          unitPrice: new Prisma.Decimal('500.00'),
+          totalPrice: new Prisma.Decimal('1000.00'),
+          status: BookingStatus.CONFIRMED,
+        },
+      });
+
+      const userDefaultList = await request(app)
+        .get('/api/events')
+        .set('Authorization', `Bearer ${user.token}`);
+      expect(userDefaultList.status).toBe(200);
+      expect(
+        userDefaultList.body.data.events.map(
+          (e: { eventCode: string }) => e.eventCode,
+        ),
+      ).toEqual(['EVT-MTX-UP', 'EVT-MTX-UP-SO']);
+
+      const adminDefaultList = await request(app)
+        .get('/api/events')
+        .set('Authorization', `Bearer ${admin.token}`);
+      expect(adminDefaultList.status).toBe(200);
+      expect(
+        adminDefaultList.body.data.events.map(
+          (e: { eventCode: string }) => e.eventCode,
+        ),
+      ).toEqual(['EVT-MTX-UP', 'EVT-MTX-UP-SO']);
+
+      const adminIncludePastList = await request(app)
+        .get('/api/events')
+        .query({ includePast: 'true' })
+        .set('Authorization', `Bearer ${admin.token}`);
+      expect(adminIncludePastList.status).toBe(200);
+      expect(adminIncludePastList.body.data.total).toBe(5);
+      expect(
+        adminIncludePastList.body.data.events.map(
+          (e: { eventCode: string }) => e.eventCode,
+        ),
+      ).toEqual([
+        'EVT-MTX-PAST',
+        'EVT-MTX-PAST-SO',
+        'EVT-MTX-NOW',
+        'EVT-MTX-UP',
+        'EVT-MTX-UP-SO',
+      ]);
+
+      const userIncludePastList = await request(app)
+        .get('/api/events')
+        .query({ includePast: 'true' })
+        .set('Authorization', `Bearer ${user.token}`);
+      expect(userIncludePastList.status).toBe(403);
+      expect(userIncludePastList.body.error.code).toBe('FORBIDDEN');
+
+      const adminIncludePastSearch = await request(app)
+        .get('/api/events/search')
+        .query({
+          name: 'Jazz',
+          category: 'jazz',
+          minPrice: '500',
+          includePast: 'true',
+        })
+        .set('Authorization', `Bearer ${admin.token}`);
+      expect(adminIncludePastSearch.status).toBe(200);
+      expect(
+        adminIncludePastSearch.body.data.events.map(
+          (e: { eventCode: string }) => e.eventCode,
+        ),
+      ).toEqual([
+        'EVT-MTX-PAST',
+        'EVT-MTX-PAST-SO',
+        'EVT-MTX-UP',
+        'EVT-MTX-UP-SO',
+      ]);
+
+      const userIncludePastSearch = await request(app)
+        .get('/api/events/search')
+        .query({ name: 'Jazz', includePast: 'true' })
+        .set('Authorization', `Bearer ${user.token}`);
+      expect(userIncludePastSearch.status).toBe(403);
+      expect(userIncludePastSearch.body.error.code).toBe('FORBIDDEN');
     });
   });
 });
