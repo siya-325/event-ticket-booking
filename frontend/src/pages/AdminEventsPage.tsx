@@ -38,6 +38,7 @@ import {
   hasActiveSearchCriteria,
   type EventFilterValues,
 } from '@/lib/event-filters';
+import { suggestNextEventCode } from '@/lib/event-form';
 import { listAdminEvents, searchAdminEvents } from '@/services/events.service';
 import type { AddSeatsResponseData, EventItem } from '@/types/events';
 
@@ -157,6 +158,11 @@ export function AdminEventsPage() {
   const availableCategories = useMemo(
     () => deriveCategoryOptions(unfilteredEvents, appliedFilters.category),
     [unfilteredEvents, appliedFilters.category],
+  );
+
+  const suggestedEventCode = useMemo(
+    () => suggestNextEventCode(unfilteredEvents),
+    [unfilteredEvents],
   );
 
   const summaryStats = useMemo(
@@ -795,6 +801,7 @@ export function AdminEventsPage() {
           }
         }}
         availableCategories={availableCategories}
+        suggestedEventCode={suggestedEventCode}
         onSaved={handleEventSaved}
         onRefreshUnfiltered={handleRefreshUnfilteredForRecovery}
       />

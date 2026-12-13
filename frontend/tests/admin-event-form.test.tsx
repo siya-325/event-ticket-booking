@@ -139,7 +139,9 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     renderAdminPage();
     expect(await screen.findByRole('table')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /create event/i }));
+    await user.click(
+      screen.getAllByRole('button', { name: /create event/i })[0],
+    );
     const dialog = await screen.findByRole('dialog');
     expect(
       within(dialog).getByRole('heading', { name: /create event/i }),
@@ -339,7 +341,9 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     );
 
     // Create a free, zero-seat event with an arbitrary new category
-    await user.click(screen.getByRole('button', { name: /create event/i }));
+    await user.click(
+      screen.getAllByRole('button', { name: /create event/i })[0],
+    );
     const dialog = await screen.findByRole('dialog');
 
     const codeInput = within(dialog).getByLabelText(/event code/i);
@@ -468,7 +472,9 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     renderAdminPage();
     expect(await screen.findByRole('table')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /create event/i }));
+    await user.click(
+      screen.getAllByRole('button', { name: /create event/i })[0],
+    );
     const dialog = await screen.findByRole('dialog');
 
     const initialCodeInput = within(dialog).getByLabelText(/event code/i);
@@ -619,11 +625,11 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     });
 
     // Open Create event -> pre-fills EVT-009 (computed from unfiltered collection including past EVT-008)
-    await user.click(screen.getByRole('button', { name: /create event/i }));
-    let dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByLabelText(/event code/i)).toHaveValue(
-      'EVT-009',
+    await user.click(
+      screen.getAllByRole('button', { name: /create event/i })[0],
     );
+    let dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText(/event code/i)).toHaveValue('EVT-009');
 
     // Submit directly using the auto-generated EVT-009
     await user.type(
@@ -652,7 +658,9 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     });
 
     // Open Create event again -> now pre-fills EVT-010, and admin can override it to a custom code
-    await user.click(screen.getByRole('button', { name: /create event/i }));
+    await user.click(
+      screen.getAllByRole('button', { name: /create event/i })[0],
+    );
     dialog = await screen.findByRole('dialog');
     const codeInput = within(dialog).getByLabelText(/event code/i);
     expect(codeInput).toHaveValue('EVT-010');
@@ -686,15 +694,17 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
 
     // When active event list becomes empty, Create event pre-fills EVT-001
     currentEvents = [];
-    await user.click(screen.getByRole('button', { name: /clear search query/i }));
+    await user.click(
+      screen.getByRole('button', { name: /clear search query/i }),
+    );
     await waitFor(() => {
       expect(screen.getByText(/no active event records/i)).toBeInTheDocument();
     });
-    await user.click(screen.getByRole('button', { name: /create event/i }));
-    dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByLabelText(/event code/i)).toHaveValue(
-      'EVT-001',
+    await user.click(
+      screen.getAllByRole('button', { name: /create event/i })[0],
     );
+    dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText(/event code/i)).toHaveValue('EVT-001');
   });
 });
 

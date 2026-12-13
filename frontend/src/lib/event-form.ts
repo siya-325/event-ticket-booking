@@ -35,12 +35,51 @@ export function normalizeEventCode(value: string): string {
   return value.trim().toUpperCase();
 }
 
+const SEQUENTIAL_EVT_CODE_REGEX = /^EVT-(\d+)$/;
+
+/**
+ * Computes the next sequential EVT-XXX event code from existing events (e.g., EVT-008 -> EVT-009),
+ * ensuring the suggestion does not match any active event code.
+ */
+export function suggestNextEventCode(events: EventItem[]): string {
+  const existingCodes = new Set<string>();
+  let maxNumber = 0;
+
+  for (const item of events) {
+    const normalized = normalizeEventCode(item.eventCode);
+    if (!normalized) {
+      continue;
+    }
+    existingCodes.add(normalized);
+
+    const match = SEQUENTIAL_EVT_CODE_REGEX.exec(normalized);
+    if (match) {
+      const parsed = Number(match[1]);
+      if (Number.isSafeInteger(parsed) && parsed > maxNumber) {
+        maxNumber = parsed;
+      }
+    }
+  }
+
+  let candidateNum = maxNumber + 1;
+  while (candidateNum < Number.MAX_SAFE_INTEGER) {
+    const candidate = `EVT-${String(candidateNum).padStart(3, '0')}`;
+    if (!existingCodes.has(candidate)) {
+      return candidate;
+    }
+    candidateNum += 1;
+  }
+
+  return 'EVT-001';
+}
+
 export function getInitialEventFormValues(
   event?: EventItem | null,
+  suggestedEventCode = '',
 ): EventFormValues {
   if (!event) {
     return {
-      eventCode: '',
+      eventCode: suggestedEventCode,
       name: '',
       category: '',
       venue: '',

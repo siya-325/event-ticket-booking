@@ -33,6 +33,7 @@ interface EventFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   availableCategories: string[];
+  suggestedEventCode?: string;
   onSaved: (savedEvent: EventItem, mode: 'create' | 'edit') => Promise<void>;
   onRefreshUnfiltered: () => Promise<EventItem[] | null>;
 }
@@ -64,12 +65,19 @@ export function EventFormDialog({
   open,
   onOpenChange,
   availableCategories,
+  suggestedEventCode = '',
   onSaved,
   onRefreshUnfiltered,
 }: EventFormDialogProps) {
   const { user } = useAuth();
+  const suggestedCodeRef = useRef(suggestedEventCode);
+  suggestedCodeRef.current = suggestedEventCode;
+
   const [values, setValues] = useState<EventFormValues>(() =>
-    getInitialEventFormValues(mode === 'edit' ? event : null),
+    getInitialEventFormValues(
+      mode === 'edit' ? event : null,
+      suggestedEventCode,
+    ),
   );
   const [fieldErrors, setFieldErrors] = useState<EventFormErrors>({});
   const [dialogError, setDialogError] = useState<string | null>(null);
@@ -96,7 +104,12 @@ export function EventFormDialog({
       return;
     }
 
-    setValues(getInitialEventFormValues(mode === 'edit' ? event : null));
+    setValues(
+      getInitialEventFormValues(
+        mode === 'edit' ? event : null,
+        suggestedCodeRef.current,
+      ),
+    );
     setFieldErrors({});
     setDialogError(null);
     setUncertainNotice(null);
@@ -334,7 +347,9 @@ export function EventFormDialog({
                 id="event-form-code-hint"
                 className="text-xs text-muted-foreground"
               >
-                Normalized to uppercase and must be unique across all events.
+                {mode === 'create'
+                  ? 'Pre-filled with the next available code; you can edit it. Normalized to uppercase and must be unique.'
+                  : 'Normalized to uppercase and must be unique across all events.'}
               </p>
               {fieldErrors.eventCode ? (
                 <p
