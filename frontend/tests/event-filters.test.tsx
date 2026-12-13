@@ -379,9 +379,46 @@ describe('Event Search, Filtering, Categories & Concurrency (Phase 5B Cycle B)',
       'Pottery & Ceramics',
     ]);
 
-    // Reset filters clears advanced filters while preserving main name search
+    // Reset filters clears draft fields inside the open panel without closing or firing a request yet
     await user.click(
       within(afterSearchDialog).getByRole('button', { name: /reset filters/i }),
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(within(afterSearchDialog).getByLabelText(/venue/i)).toHaveValue('');
+    expect(within(afterSearchDialog).getByLabelText(/category/i)).toHaveValue(
+      '',
+    );
+    expect(within(afterSearchDialog).getByLabelText(/from date/i)).toHaveValue(
+      '',
+    );
+    expect(within(afterSearchDialog).getByLabelText(/until date/i)).toHaveValue(
+      '',
+    );
+    expect(
+      within(afterSearchDialog).getByLabelText(/minimum price/i),
+    ).toHaveValue('');
+    expect(
+      within(afterSearchDialog).getByLabelText(/maximum price/i),
+    ).toHaveValue('');
+    expect(searchCalls).toHaveLength(3);
+
+    // Closing after Reset filters without clicking Apply filters preserves active filters
+    await user.click(
+      within(afterSearchDialog).getByRole('button', { name: /close/i }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(searchCalls).toHaveLength(3);
+
+    // Reopen, click Reset filters, then Apply filters -> clears advanced filters while preserving main name search
+    await user.click(screen.getByRole('button', { name: /filters/i }));
+    const resetApplyDialog = await screen.findByRole('dialog');
+    await user.click(
+      within(resetApplyDialog).getByRole('button', { name: /reset filters/i }),
+    );
+    await user.click(
+      within(resetApplyDialog).getByRole('button', { name: /apply filters/i }),
     );
     await waitFor(() => expect(searchCalls).toHaveLength(4));
     expect(searchCalls[3]).toEqual({ name: 'Music' });

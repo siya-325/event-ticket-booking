@@ -187,10 +187,6 @@ export function DiscoverEventsPage() {
     }));
   }
 
-  function handleResetAdvancedFilters() {
-    setAppliedFilters(INITIAL_EVENT_FILTERS);
-  }
-
   function handleClearAll() {
     clearPendingDebounce();
     setNameInput('');
@@ -419,7 +415,6 @@ export function DiscoverEventsPage() {
           appliedFilters={appliedFilters}
           availableCategories={availableCategories}
           onApplyFilters={setAppliedFilters}
-          onResetFilters={handleResetAdvancedFilters}
         />
 
         <ActiveFilters

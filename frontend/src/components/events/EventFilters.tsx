@@ -27,7 +27,6 @@ interface EventFiltersProps {
   appliedFilters: EventFilterValues;
   availableCategories: string[];
   onApplyFilters: (nextFilters: EventFilterValues) => void;
-  onResetFilters: () => void;
 }
 
 export function EventFilters({
@@ -36,7 +35,6 @@ export function EventFilters({
   appliedFilters,
   availableCategories,
   onApplyFilters,
-  onResetFilters,
 }: EventFiltersProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [draftFilters, setDraftFilters] =
@@ -86,8 +84,6 @@ export function EventFilters({
   function handleResetAdvanced() {
     setDraftFilters(INITIAL_EVENT_FILTERS);
     setDraftErrors({});
-    onResetFilters();
-    setIsOpen(false);
   }
 
   return (
