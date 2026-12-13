@@ -619,10 +619,16 @@ Captured screenshots of the running **Evently** application (`docs/screenshots/`
 
 ![Discover Events (User View)](docs/screenshots/discover-events-user.png)
 
+![Filter Events Drawer](docs/screenshots/event-filters.jpg)
+
 ![Book Tickets Modal](docs/screenshots/booking-dialog.jpg)
+
+![Booking Confirmed Modal](docs/screenshots/booking-confirmation.jpg)
 
 ### Booking History & Cancellation
 ![My Bookings (User View)](docs/screenshots/my-bookings-user.png)
+
+![My Bookings After New Booking](docs/screenshots/my-bookings-after-booking.png)
 
 ![Cancel Booking Confirmation Modal](docs/screenshots/cancellation-dialog.png)
 
