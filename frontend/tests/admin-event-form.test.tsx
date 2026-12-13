@@ -1021,10 +1021,7 @@ describe('Administrator Event Editing & Rescheduling (Phase 5D Cycle C)', () => 
           },
         };
       }
-      if (
-        config.url === `/events/${pastEvent.id}` &&
-        config.method === 'put'
-      ) {
+      if (config.url === `/events/${pastEvent.id}` && config.method === 'put') {
         const body = JSON.parse(config.data as string) as Record<
           string,
           unknown
