@@ -368,16 +368,18 @@ export function validateEventForm(
   }
 
   const originalMinorUnits = parseDecimalToMinorUnits(original.ticketPrice);
-  if (
-    priceResult.value !== null &&
-    priceResult.minorUnits !== null &&
-    originalMinorUnits !== null &&
-    priceResult.minorUnits !== originalMinorUnits
-  ) {
+  const priceChanged =
+    priceResult.error !== undefined ||
+    (priceResult.minorUnits !== null &&
+      originalMinorUnits !== null &&
+      priceResult.minorUnits !== originalMinorUnits);
+
+  if (priceResult.value !== null && priceChanged) {
     updatePayload.ticketPrice = priceResult.value;
   }
 
-  const hasChanges = Object.keys(updatePayload).length > 0;
+  const hasChanges =
+    Object.keys(updatePayload).length > 0 || dateTimeChanged || priceChanged;
 
   if (Object.keys(errors).length > 0 || !hasChanges) {
     return {
