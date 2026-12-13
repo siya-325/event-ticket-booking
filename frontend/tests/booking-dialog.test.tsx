@@ -7,9 +7,11 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { AuthProvider } from '@/context/AuthContext';
 import { setStoredToken } from '@/lib/auth-storage';
 import { DiscoverEventsPage } from '@/pages/DiscoverEventsPage';
+import { MyBookingsPage } from '@/pages/MyBookingsPage';
 import { ProtectedRoute } from '@/routes/ProtectedRoute';
 import { apiClient } from '@/services/api';
 import type { User } from '@/types/auth';
+import type { BookingHistoryItem } from '@/types/bookings';
 import type { EventItem } from '@/types/events';
 
 const REGULAR_USER: User = {
@@ -36,7 +38,7 @@ function makeEvent(overrides: Partial<EventItem> = {}): EventItem {
   };
 }
 
-function renderDiscoverPage() {
+function renderDiscoverPage(useRealMyBookings = false) {
   return render(
     <MemoryRouter initialEntries={['/']}>
       <AuthProvider>
@@ -44,7 +46,16 @@ function renderDiscoverPage() {
           <Route element={<ProtectedRoute />}>
             <Route element={<AppLayout />}>
               <Route path="/" element={<DiscoverEventsPage />} />
-              <Route path="/my-bookings" element={<h1>My Bookings</h1>} />
+              <Route
+                path="/my-bookings"
+                element={
+                  useRealMyBookings ? (
+                    <MyBookingsPage />
+                  ) : (
+                    <h1>My Bookings</h1>
+                  )
+                }
+              />
             </Route>
           </Route>
         </Routes>
@@ -221,7 +232,7 @@ describe('Ticket Booking Dialog & Interactions (Phase 5B Cycle C)', () => {
     ).toBeInTheDocument();
   });
 
-  it('submits exact { tickets } payload, blocks rapid duplicate submissions, displays Youre booked confirmation with backend values, and stays on discovery without My Bookings links', async () => {
+  it('submits exact { tickets } payload, blocks rapid duplicate submissions, displays Youre booked confirmation with backend values, and supports Continue exploring without automatic redirect', async () => {
     const user = userEvent.setup();
     setStoredToken('user-jwt');
 
@@ -342,13 +353,13 @@ describe('Ticket Booking Dialog & Interactions (Phase 5B Cycle C)', () => {
     expect(within(dialog).getByText('CONFIRMED')).toBeInTheDocument();
     expect(within(dialog).getByText(/booking total/i)).toBeInTheDocument();
 
-    // No My Bookings link or payment labels inside confirmation panel
+    // View My Bookings action is offered without automatic redirect or payment labels
     expect(
-      within(dialog).queryByRole('link', { name: /my bookings/i }),
-    ).not.toBeInTheDocument();
+      within(dialog).getByRole('button', { name: /view my bookings/i }),
+    ).toBeInTheDocument();
     expect(
-      within(dialog).queryByRole('button', { name: /view my bookings/i }),
-    ).not.toBeInTheDocument();
+      screen.getByRole('heading', { name: /discover events/i }),
+    ).toBeInTheDocument();
     expect(
       within(dialog).queryByText(/amount paid|payment successful/i),
     ).not.toBeInTheDocument();
@@ -454,5 +465,199 @@ describe('Ticket Booking Dialog & Interactions (Phase 5B Cycle C)', () => {
     expect(
       within(dialog).getByText(/already started|can no longer be booked/i),
     ).toBeInTheDocument();
+  });
+
+  it('navigates to /my-bookings when View My Bookings is clicked after confirmation and loads real history, and offers My Bookings recovery on ambiguous booking failures', async () => {
+    const user = userEvent.setup();
+    setStoredToken('user-jwt');
+
+    const events: EventItem[] = [
+      makeEvent({
+        id: 'evt-nav-1',
+        name: 'Symphony Under Stars',
+        ticketPrice: '750.00',
+        seatsAvailable: 10,
+      }),
+      makeEvent({
+        id: 'evt-nav-2',
+        name: 'Timeout Recovery Event',
+        ticketPrice: '500.00',
+        seatsAvailable: 5,
+      }),
+    ];
+
+    const historyItem: BookingHistoryItem = {
+      id: 'bk-nav-1',
+      userId: REGULAR_USER.id,
+      eventId: 'evt-nav-1',
+      tickets: 2,
+      unitPrice: '750.00',
+      totalPrice: '1500.00',
+      status: 'CONFIRMED',
+      bookedAt: '2026-12-15T10:01:00.000Z',
+      cancelledAt: null,
+      canCancel: true,
+      event: {
+        id: 'evt-nav-1',
+        eventCode: 'EVT-001',
+        name: 'Symphony Under Stars',
+        venue: 'Horizon Amphitheatre',
+        category: 'Concert',
+        startsAt: '2026-12-20T12:30:00.000Z',
+        deletedAt: null,
+      },
+    };
+
+    let historyCalls = 0;
+
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === '/auth/me') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: { success: true, message: 'OK', data: { user: REGULAR_USER } },
+        };
+      }
+      if (config.url === '/events') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'OK',
+            data: { events, total: events.length },
+          },
+        };
+      }
+      if (config.url === '/events/evt-nav-1/book') {
+        return {
+          status: 201,
+          statusText: 'Created',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'Booking confirmed successfully.',
+            data: {
+              booking: {
+                id: 'bk-nav-1',
+                userId: REGULAR_USER.id,
+                eventId: 'evt-nav-1',
+                tickets: 2,
+                unitPrice: '750.00',
+                totalPrice: '1500.00',
+                status: 'CONFIRMED',
+                bookedAt: '2026-12-15T10:01:00.000Z',
+                cancelledAt: null,
+              },
+              seatsAvailable: 8,
+            },
+          },
+        };
+      }
+      if (config.url === '/events/evt-nav-2/book') {
+        throw {
+          isAxiosError: true,
+          code: 'ECONNABORTED',
+          message: 'timeout exceeded',
+          config,
+        };
+      }
+      if (config.url === '/bookings/me') {
+        historyCalls += 1;
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'OK',
+            data: { bookings: [historyItem], total: 1 },
+          },
+        };
+      }
+      throw new Error(`Unexpected request: ${config.url}`);
+    };
+
+    renderDiscoverPage(true);
+
+    await waitFor(() => {
+      expect(screen.getByText('Symphony Under Stars')).toBeInTheDocument();
+    });
+
+    // Book first event and explicitly navigate via View My Bookings
+    const cards = screen.getAllByTestId('event-card');
+    await user.click(
+      within(cards[0]).getByRole('button', { name: /book tickets/i }),
+    );
+    let dialog = await screen.findByRole('dialog');
+    await user.click(
+      within(dialog).getByRole('button', { name: /confirm booking/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(dialog).getByRole('heading', { name: /you're booked!/i }),
+      ).toBeInTheDocument();
+    });
+
+    // No automatic navigation before clicking View My Bookings
+    expect(historyCalls).toBe(0);
+
+    await user.click(
+      within(dialog).getByRole('button', { name: /view my bookings/i }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: /my bookings/i }),
+      ).toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Symphony Under Stars')).toBeInTheDocument();
+    });
+    expect(historyCalls).toBe(1);
+
+    // Return to Discover and trigger ambiguous booking outcome
+    await user.click(screen.getByRole('link', { name: /^discover$/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Timeout Recovery Event')).toBeInTheDocument();
+    });
+
+    await user.click(
+      within(screen.getAllByTestId('event-card')[1]).getByRole('button', {
+        name: /book tickets/i,
+      }),
+    );
+    dialog = await screen.findByRole('dialog');
+    await user.click(
+      within(dialog).getByRole('button', { name: /confirm booking/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(dialog).getByText(/check my bookings before attempting another booking/i),
+      ).toBeInTheDocument();
+    });
+
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: /check my bookings|view my bookings/i,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: /my bookings/i }),
+      ).toBeInTheDocument();
+    });
+    expect(historyCalls).toBe(2);
   });
 });
