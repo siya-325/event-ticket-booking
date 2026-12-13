@@ -416,7 +416,7 @@ describe('Event Discovery (Phase 5B Cycle A)', () => {
           throw createHttpAxiosError(
             500,
             'INTERNAL_SERVER_ERROR',
-            'Unable to load events.',
+            'Server failed to load upcoming events.',
             config,
           );
         }
@@ -438,7 +438,9 @@ describe('Event Discovery (Phase 5B Cycle A)', () => {
     renderDiscoveryApp();
 
     await waitFor(() => {
-      expect(screen.getByText(/unable to load events/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/server failed to load upcoming events/i),
+      ).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole('button', { name: /try again/i }));
