@@ -23,7 +23,7 @@ A full-stack Event Ticket Booking System (**Evently**) built with Node.js, Expre
 - `docs/` — Project documentation:
   - `docs/api-contracts.md` — Verified backend API contracts
   - `docs/test-report.md` — Final test execution, coverage, concurrency, and rollback report
-  - `docs/screenshots/` — Application screenshots directory (pending manual captures)
+  - `docs/screenshots/` — Application screenshots
 - `prompts/` — AI conversation history archive and manifest (`prompts/README.md`, `prompts/antigravity/`, `prompts/chatgpt/`)
 
 ## Prerequisites
@@ -609,33 +609,33 @@ All final quality checks passed after the final code edit:
 
 ## Application Screenshots
 
-> **Status:** Screenshot files are pending manual capture and placement in `docs/screenshots/`. No placeholder or unverified image references are included below until the actual PNG files exist.
-
-Expected screenshots grouped by application flow (`docs/screenshots/`):
+Captured screenshots of the running **Evently** application (`docs/screenshots/`):
 
 ### Authentication
-- `login.png` — Login page (pending)
-- `register.png` — Registration page (pending)
+![Login Page](docs/screenshots/login.png)
 
-### Event Discovery and Booking
-- `discover-events.png` — Event discovery grid (pending)
-- `event-filters.png` — Search bar and advanced filter drawer (pending)
-- `booking-dialog.png` — Ticket booking dialog (pending)
-- `booking-confirmation.png` — Confirmed booking summary state (pending)
+### Event Discovery & Ticket Booking
+![Discover Events (Admin View)](docs/screenshots/discover-events.png)
 
-### Booking History and Cancellation
-- `my-bookings.png` — User booking history and status filters (pending)
-- `cancellation-dialog.png` — Booking cancellation confirmation modal (pending)
+![Discover Events (User View)](docs/screenshots/discover-events-user.png)
+
+![Book Tickets Modal](docs/screenshots/booking-dialog.jpg)
+
+### Booking History & Cancellation
+![My Bookings (User View)](docs/screenshots/my-bookings-user.png)
+
+![Cancel Booking Confirmation Modal](docs/screenshots/cancellation-dialog.png)
+
+![My Bookings (Admin View)](docs/screenshots/my-bookings.png)
+
+![Profile Menu](docs/screenshots/admin-profile-menu.png)
 
 ### Administrator Event Management
-- `admin-events.png` — Administrator event management table and summary cards (pending)
-- `create-event.png` — Create event dialog (pending)
-- `edit-event.png` — Edit event dialog (pending)
-- `add-seats.png` — Add seats dialog (pending)
-- `delete-event.png` — Soft-delete confirmation dialog (pending)
+![Manage Events](docs/screenshots/admin-events.png)
 
-### Responsive Interface
-- `mobile-view.png` — Mobile responsive layout and navigation drawer (pending)
+![Manage Events Search](docs/screenshots/admin-events-search.png)
+
+![Create Event Modal](docs/screenshots/create-event.jpg)
 
 ## Security Considerations
 
@@ -656,7 +656,7 @@ Expected screenshots grouped by application flow (`docs/screenshots/`):
 
 This project used **ChatGPT by OpenAI** and **Google Antigravity** as development assistants alongside direct developer review, testing, and decision-making. Complete original conversation histories are tracked in the [prompts/](prompts/) directory and indexed in [prompts/README.md](prompts/README.md).
 
-> **Conversation Archive Status:** Approved Antigravity conversation IDs (`prompts/antigravity/`) and manual ChatGPT conversation text copies (`prompts/chatgpt/`) are currently **pending** developer approval/placement; not all conversation histories have been added to the repository yet.
+> **Conversation Archive Status:** Complete original Google Antigravity transcripts (`prompts/antigravity/`) and the ChatGPT conversation history copy (`prompts/chatgpt/chatgpt-prompts.md`) are archived and indexed in [prompts/README.md](prompts/README.md).
 
 ### ChatGPT by OpenAI
 
