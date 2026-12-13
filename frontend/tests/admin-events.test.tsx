@@ -1,6 +1,10 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from 'axios';
+import {
+  AxiosError,
+  type AxiosAdapter,
+  type InternalAxiosRequestConfig,
+} from 'axios';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppLayout } from '@/components/layout/AppLayout';
@@ -271,15 +275,14 @@ describe('Administrator Event Listing, Summary, Tabs & Filters (Phase 5D Cycle A
 
     renderAdminApp('/admin');
 
-    expect(
-      await screen.findByText('Design Archive Masterclass'),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('table')).toBeInTheDocument();
     const initialRequestCount = eventRequestsCount;
 
     await user.click(screen.getByRole('tab', { name: /^upcoming$/i }));
-    expect(
-      screen.getByRole('tab', { name: /^upcoming$/i }),
-    ).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /^upcoming$/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     const upcomingRows = within(screen.getByRole('table'))
       .getAllByRole('row')
       .slice(1);
@@ -397,8 +400,9 @@ describe('Administrator Event Listing, Summary, Tabs & Filters (Phase 5D Cycle A
     };
 
     renderAdminApp('/admin');
+    const table = await screen.findByRole('table');
     expect(
-      await screen.findByText('Design Archive Masterclass'),
+      within(table).getByText('Design Archive Masterclass'),
     ).toBeInTheDocument();
 
     // Debounced name search preserves includePast=true
@@ -412,9 +416,11 @@ describe('Administrator Event Listing, Summary, Tabs & Filters (Phase 5D Cycle A
       name: 'Heritage',
       includePast: true,
     });
-    expect(screen.getByText('Winter Heritage Walk')).toBeInTheDocument();
     expect(
-      screen.queryByText('Indie Music Festival'),
+      within(screen.getByRole('table')).getByText('Winter Heritage Walk'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('table')).queryByText('Indie Music Festival'),
     ).not.toBeInTheDocument();
 
     // Unfiltered summary counts remain unchanged during search
@@ -425,7 +431,9 @@ describe('Administrator Event Listing, Summary, Tabs & Filters (Phase 5D Cycle A
 
     // Clear name search -> returns to GET /api/events?includePast=true
     const listCallsBeforeClear = listCalls;
-    await user.click(screen.getByRole('button', { name: /clear search query/i }));
+    await user.click(
+      screen.getByRole('button', { name: /clear search query/i }),
+    );
     await waitFor(() => {
       expect(listCalls).toBeGreaterThan(listCallsBeforeClear);
     });
@@ -467,10 +475,14 @@ describe('Administrator Event Listing, Summary, Tabs & Filters (Phase 5D Cycle A
       includePast: true,
     });
 
-    expect(screen.getByText('Design Archive Masterclass')).toBeInTheDocument();
-    expect(screen.getByText('Winter Heritage Walk')).toBeInTheDocument();
     expect(
-      screen.queryByText('Indie Music Festival'),
+      within(screen.getByRole('table')).getByText('Design Archive Masterclass'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('table')).getByText('Winter Heritage Walk'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('table')).queryByText('Indie Music Festival'),
     ).not.toBeInTheDocument();
 
     // Categories remain preserved during filtered search
@@ -550,7 +562,10 @@ describe('Administrator Event Listing, Summary, Tabs & Filters (Phase 5D Cycle A
       }),
     ];
     await user.click(screen.getByRole('button', { name: /^refresh$/i }));
-    expect(await screen.findByText('Indie Music Festival')).toBeInTheDocument();
+    const refreshedTable = await screen.findByRole('table');
+    expect(
+      within(refreshedTable).getByText('Indie Music Festival'),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: /^past$/i }));
     expect(await screen.findByText(/no past events/i)).toBeInTheDocument();

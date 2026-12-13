@@ -26,3 +26,40 @@ export interface EventSearchParams {
   minPrice?: string;
   maxPrice?: string;
 }
+
+export interface AdminEventSearchParams extends EventSearchParams {
+  includePast?: boolean;
+}
+
+export interface CreateEventInput {
+  eventCode: string;
+  name: string;
+  venue: string;
+  category: string;
+  startsAt: string;
+  ticketPrice: number;
+  seatsAvailable: number;
+}
+
+export interface UpdateEventInput {
+  eventCode?: string;
+  name?: string;
+  venue?: string;
+  category?: string;
+  startsAt?: string;
+  ticketPrice?: number;
+}
+
+export interface EventMutationResponseData {
+  event: EventItem;
+}
+
+export interface AddSeatsInput {
+  seats: number;
+}
+
+export interface AddSeatsResponseData {
+  eventId: string;
+  seatsAdded: number;
+  seatsAvailable: number;
+}

@@ -27,6 +27,7 @@ interface EventFiltersProps {
   appliedFilters: EventFilterValues;
   availableCategories: string[];
   onApplyFilters: (nextFilters: EventFilterValues) => void;
+  description?: string;
 }
 
 export function EventFilters({
@@ -35,6 +36,7 @@ export function EventFilters({
   appliedFilters,
   availableCategories,
   onApplyFilters,
+  description = 'Narrow upcoming events by venue, category, local dates, or ticket price.',
 }: EventFiltersProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [draftFilters, setDraftFilters] =
@@ -138,10 +140,7 @@ export function EventFilters({
         >
           <SheetHeader className="border-b border-border pb-4">
             <SheetTitle>Filter events</SheetTitle>
-            <SheetDescription>
-              Narrow upcoming events by venue, category, local dates, or ticket
-              price.
-            </SheetDescription>
+            <SheetDescription>{description}</SheetDescription>
           </SheetHeader>
 
           <form
