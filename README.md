@@ -157,11 +157,21 @@ npm run format:check
 From the `frontend/` directory:
 
 ```bash
-# Run frontend automated component and unit tests
+# Run frontend automated component and unit tests (deterministic Asia/Kolkata timezone)
 npm test
 
-# Run frontend tests with coverage report
+# Run frontend tests in watch mode (deterministic Asia/Kolkata timezone)
+npm run test:watch
+
+# Run frontend tests with coverage report (deterministic Asia/Kolkata timezone)
 npm run test:coverage
+
+# Run daylight-saving regression tests (explicitly configured America/New_York timezone)
+npm run test:dst
+
+# Cross-timezone verification examples (primary suite remains fixed to Asia/Kolkata)
+TZ=UTC npm test
+TZ=America/New_York npm test
 
 # Type-check and build production bundle
 npm run build
@@ -490,11 +500,41 @@ The React + Vite + TypeScript client (**Evently**) uses Tailwind CSS, Base UI-co
   - `/admin` (`AdminEventsPage`) (`AdminRoute` — requires `role === 'ADMIN'`; regular `USER` accounts see an Access Denied screen)
   - `*` (`NotFoundPage`)
 
+### Event Discovery, Search, Filtering & Ticket Booking (Phase 5B)
+
+- **Discovery Page (`frontend/src/pages/DiscoverEventsPage.tsx`):**
+  - On mount (and when revisiting `/`), loads upcoming non-deleted events via `GET /api/events` (never passing `includePast=true`, for both `USER` and `ADMIN` roles), preserving backend `startsAt` ascending / `id` ascending ordering.
+  - Renders responsive `EventCard` items (`1` column mobile, `2` columns tablet, `3` columns desktop) with subtle category icon treatments (`Concert`, `Conference`, `Sports`, `Theatre`, `Workshop`, and a neutral fallback icon for arbitrary/unknown categories), local date/time formatting, `Free` label for `0.00` events, sold-out states, and started-event states.
+  - Refreshes cancellation-safe read requests using `AbortController`, a latest-request sequence guard, and active-session checks so stale or cancelled responses never overwrite newer results or display misleading errors.
+- **Backend-Driven Search & Filtering (`GET /api/events/search`):**
+  - Supports `name` (main search bar with 300ms debounce and whitespace trimming), `venue`, `category`, `startDate`, `endBefore`, `minPrice`, and `maxPrice` through a mobile-friendly filter drawer (`EventFilters.tsx`).
+  - Maintains separate draft and applied filter states: editing draft filters or closing the panel without clicking **Apply filters** leaves active results unchanged; **Reset filters** clears advanced filters while preserving the main name search, and **Clear all** resets all search and filter criteria back to `GET /api/events`.
+  - Displays removable active-filter chips (`ActiveFilters.tsx`) and distinct empty states for no upcoming events vs. no matching filtered results.
+- **Dynamic Category Options:**
+  - Category options are derived case-insensitively and sorted alphabetically from unfiltered upcoming event data, preserving an **All categories** option, supporting arbitrary categories outside initial seed data, and keeping an active category selection intact across filtered searches.
+- **Inclusive Local Calendar-Date Filtering & `endBefore` Conversion:**
+  - Production date filtering follows the browser's local timezone (IST is never hardcoded in production code).
+  - Selecting a **From date** converts local `00:00:00.000` on that calendar date to an ISO 8601 UTC timestamp (`startDate`).
+  - Selecting an **Until date** uses local calendar arithmetic to construct `00:00:00.000` on the following calendar day in the browser's local timezone and converts it to an ISO 8601 UTC timestamp (`endBefore`), ensuring the entire selected ending date (including `11:00 PM` / `11:59:59 PM`) is included while midnight on the following day is excluded.
+- **Deterministic Test Timezone Configuration:**
+  - Automated test expectations do not depend on the host computer's operating system timezone.
+  - Primary frontend tests run in `Asia/Kolkata` via `frontend/scripts/run-vitest.mjs` and `frontend/vitest.config.ts` (`pool: 'forks'`, setting `TZ=Asia/Kolkata` before Vitest workers and jsdom initialize).
+  - Daylight-saving calendar-arithmetic regression tests (`frontend/tests/date-dst.test.ts`, verifying 23-hour spring and 25-hour autumn days) run in an isolated process configured for `America/New_York` (`npm run test:dst` / `frontend/vitest.dst.config.ts`).
+  - Date-dependent tests use Vitest's controlled `Date` clock (`vi.useFakeTimers({ toFake: ['Date'] })`) and restore real clocks after each test.
+- **Ticket Booking Dialog (`frontend/src/components/events/BookingDialog.tsx`):**
+  - Enforces positive integer ticket quantities (`1 <= tickets <= Math.min(seatsAvailable, 2147483647)`), rejects empty, zero, negative, fractional, and malformed values, permits booking all remaining seats, resets quantity to `1` for each newly opened event, and validates against the backend `Decimal(18, 2)` booking-total ceiling (`9999999999999999.99`).
+  - Computes **Estimated total** using exact `BigInt` minor-unit arithmetic (`frontend/src/lib/currency.ts`) without floating-point multiplication, while treating the backend's returned `unitPrice` and `totalPrice` as authoritative.
+  - Submits `POST /api/events/:id/book` with `{ tickets }` only, guards against rapid duplicate submissions with a synchronous ref and disabled pending controls, and displays the **You're booked!** confirmation panel (`Booking total`, confirmed status, and **Continue exploring** button without adding My Bookings links or redirects in Phase 5B).
+- **Conflict Handling, Inventory Refresh & Start-Time Eligibility:**
+  - Never performs optimistic seat deduction; updates cards from confirmed backend booking responses and triggers background revalidation preserving active search/filters (keeping the confirmed success panel intact with a manual refresh notice if revalidation fails).
+  - Handles `409 INSUFFICIENT_SEATS` strictly according to the verified backend envelope (`error.code`, `error.message`, and `{ field, message }[]` details without inventing numeric availability fields or regex-parsing messages): refreshes current availability (falling back to unfiltered `GET /api/events` if active filters exclude the event), preserves the user's selected quantity without silent reduction, disables confirmation if unavailable/sold out or if refresh fails, and handles `409 EVENT_ALREADY_STARTED`, `404 EVENT_NOT_FOUND`, and `400 BOOKING_TOTAL_LIMIT_EXCEEDED`.
+  - Handles ambiguous network/timeout booking outcomes without automatic retry by preventing immediate duplicate submission and prompting the user to verify their booking before retrying. Full request idempotency remains outside scope, and no payment processing exists.
+  - **No Event-Expiry Timers or Polling:** No page-level intervals, per-card timers, countdowns, or periodic inventory polling are implemented. An idle event card may retain its previous visual state until a refresh, natural render, or interaction. The frontend evaluates `startsAt > now` on load/refresh and performs immediate start-time checks before opening the booking dialog and before submitting a booking, while the backend remains authoritative for rejecting started-event bookings.
+
 ### Current Frontend Implementation Scope
 
-- **Implemented (Phase 5A):** Design system, shared Axios client and error normalization, `sessionStorage` persistence, `AuthContext`, `ProtectedRoute`/`AdminRoute`/`GuestRoute`, Login and Registration pages connected to the live backend, responsive navbar/profile menu/mobile drawer, and `NotFoundPage`.
+- **Implemented (Phases 5A & 5B):** Design system, shared Axios client and error normalization, `sessionStorage` persistence, `AuthContext`, `ProtectedRoute`/`AdminRoute`/`GuestRoute`, Login and Registration pages, responsive navbar/profile menu/mobile drawer, `NotFoundPage`, and the complete Event Discovery, Search, Filtering, and Ticket Booking experience (`DiscoverEventsPage`).
 - **Not Yet Implemented (Development Placeholders Only):**
-  - **Phase 5B:** Event discovery listing, search/filters, and ticket booking.
   - **Phase 5C:** My Bookings history table/cards and booking cancellation.
   - **Phase 5D:** Administrator event creation, editing, seat addition, and soft deletion.
 
