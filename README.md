@@ -1,6 +1,14 @@
 # Event Ticket Booking System
 
-A full-stack Event Ticket Booking System built using Test-Driven Development (TDD).
+A full-stack Event Ticket Booking System (**Evently**) built with Node.js, Express, TypeScript, PostgreSQL, Prisma ORM, React, and Vite using Test-Driven Development (TDD).
+
+## Completed Functionality
+
+- **Authentication & Role-Based Access Control:** User registration (`USER`), login (`USER` and `ADMIN`), `bcrypt` password hashing, `HS256` JWT issuance and verification, PostgreSQL-backed session restoration (`GET /api/auth/me`), and route guards (`ProtectedRoute`, `AdminRoute`, `GuestRoute`).
+- **Event Discovery, Search & Filtering:** Upcoming non-deleted event listing, 300ms debounced name search, dynamic case-insensitively deduplicated categories, inclusive local calendar-date filtering (`startDate` / `endBefore`), price bounds, draft vs. applied filter state (`Reset filters` vs. `Clear all`), and active filter chips.
+- **Transactional Ticket Booking & Concurrency Safety:** Atomic ticket booking inside `prisma.$transaction` with PostgreSQL `FOR UPDATE` row locking, exact `Prisma.Decimal` / `BigInt` minor-unit arithmetic, historical `unitPrice` / `totalPrice` snapshots, `409 INSUFFICIENT_SEATS` availability refresh, and ambiguous failure recovery.
+- **Booking History & Full-Booking Cancellation:** Authenticated booking history (`GET /api/bookings/me`), local status tabs (`All bookings`, `Upcoming`, `Past`, `Cancelled`), atomic full-booking cancellation (`POST /api/bookings/:id/cancel`) with seat restoration, and soft-deleted/past-event awareness.
+- **Administrator Event Management:** Upcoming and past non-deleted event management (`includePast=true`), summary counts, event creation with auto-generated editable `EVT-XXX` codes, partial editing and past-event rescheduling, incremental seat addition (`POST /api/events/:id/add-seats`), and active-booking-guarded soft deletion (`DELETE /api/events/:id`).
 
 ## Tech Stack
 
@@ -11,9 +19,12 @@ A full-stack Event Ticket Booking System built using Test-Driven Development (TD
 ## Project Structure
 
 - `backend/` — Express + TypeScript API, Prisma schema/migrations, seed script, and Vitest/Supertest test suite
-- `frontend/` — React + Vite + TypeScript client application
-- `docs/` — Project documentation
-- `prompts/` — Complete original AI conversation histories
+- `frontend/` — React + Vite + TypeScript client application and Vitest/Testing Library suite
+- `docs/` — Project documentation:
+  - `docs/api-contracts.md` — Verified backend API contracts
+  - `docs/test-report.md` — Final test execution, coverage, concurrency, and rollback report
+  - `docs/screenshots/` — Application screenshots directory (pending manual captures)
+- `prompts/` — AI conversation history archive and manifest (`prompts/README.md`, `prompts/antigravity/`, `prompts/chatgpt/`)
 
 ## Prerequisites
 
@@ -218,8 +229,8 @@ All authentication endpoints return a consistent JSON envelope (`{ success: true
 ### Architectural Decisions & Security Trade-Offs
 
 - **JWT Configuration:** Tokens are signed and verified exclusively with `HS256`, carry only the user UUID (`sub`) and expiration (`exp`, default `24h`), and require a validated `JWT_SECRET` (`>= 32` UTF-8 bytes, non-placeholder) before the server accepts requests.
-- **Token Storage (`sessionStorage` + Bearer Header):** In the upcoming frontend phase, JWT access tokens will be stored in browser `sessionStorage` and sent in the `Authorization: Bearer <token>` header. Compared to `localStorage`, `sessionStorage` limits token persistence to the active browser tab/session; compared to `HttpOnly` cookies, it keeps the API stateless and avoids CSRF complexity for this assessment, with the trade-off that JavaScript-accessible storage relies on XSS hygiene.
-- **XSS Baseline Scope:** The frontend will rely on React's default JSX escaping and avoid unsafe HTML injection (`dangerouslySetInnerHTML`). Comprehensive browser security hardening (CSP, `HttpOnly` cookie sessions, token blacklists, and refresh token rotation) is intentionally outside the assessment scope.
+- **Token Storage (`sessionStorage` + Bearer Header):** JWT access tokens are stored in browser `sessionStorage` and sent in the `Authorization: Bearer <token>` header. Compared to `localStorage`, `sessionStorage` limits token persistence to the active browser tab/session; compared to `HttpOnly` cookies, it keeps the API stateless and avoids CSRF complexity for this assessment, with the trade-off that JavaScript-accessible storage relies on XSS hygiene.
+- **XSS Baseline Scope:** The frontend relies on React's default JSX escaping and avoids unsafe HTML injection (`dangerouslySetInnerHTML`). Comprehensive browser security hardening (CSP, `HttpOnly` cookie sessions, token blacklists, and refresh token rotation) is intentionally outside the assessment scope.
 
 ## Event Management & Search API
 
@@ -271,7 +282,7 @@ Example request body:
 - **Combined Filters:** All supplied search parameters are combined with `AND` logic.
 - **Date Range & Timezone Strategy:**
   - Date-only `YYYY-MM-DD` inputs are interpreted as UTC calendar dates: `startDate=YYYY-MM-DD` maps to `>= YYYY-MM-DDT00:00:00.000Z`, and `endDate=YYYY-MM-DD` maps to `< (YYYY-MM-DD + 1 day)T00:00:00.000Z` (exclusive next-day midnight) so the entire selected ending day is included without `23:59:59` precision gaps.
-  - For the planned frontend, local calendar date filters will convert the start date's local midnight into UTC (`startDate`) and the day following the end date's local midnight into UTC (`endBefore`), allowing the backend to compare absolute timestamps cleanly across timezones.
+  - The frontend converts the start date's local midnight into UTC (`startDate`) and the day following the end date's local midnight into UTC (`endBefore`), allowing the backend to compare absolute timestamps cleanly across timezones.
   - Unless an administrator passes `includePast=true`, supplied date ranges never override the default `startsAt > now` upcoming-only filter.
 
 ### Partial Updates (`PUT /api/events/:id`)
@@ -338,7 +349,7 @@ Example HTTP `201` response:
 - **Ticket Quantity Validation:** Strict Zod validation requires `tickets` to be a finite whole JSON number from `1` to `2147483647` (PostgreSQL `INT4` maximum). Missing values, `0`, negative numbers, fractions, numeric strings, booleans, `null`, arrays, and objects are rejected with `400 VALIDATION_ERROR`. Event `:id` must be a valid UUID.
 - **Event Booking Eligibility:** Booking requires the event to exist and not be soft-deleted (`404 EVENT_NOT_FOUND`), to start strictly in the future (`startsAt > now` evaluated after acquiring the event row lock; past or exact-start-instant requests return `409 EVENT_ALREADY_STARTED`), and to have sufficient available seats (`409 INSUFFICIENT_SEATS`). Free events (`ticketPrice: "0.00"`) and booking all remaining seats (`seatsAvailable` becoming `0`) are permitted.
 - **Exact Decimal Arithmetic & Historical Price Snapshots:** Totals are computed inside the transaction using `Prisma.Decimal` (`unitPrice.mul(tickets)`) from the locked event's `ticketPrice` without floating-point conversion, serialized as two-decimal strings, and validated against the `Decimal(18, 2)` maximum (`9999999999999999.99`, returning `400 BOOKING_TOTAL_LIMIT_EXCEEDED` before inventory changes). Subsequent updates to `event.ticketPrice` never alter existing booking snapshots.
-- **Repeated Intentional Bookings & Idempotency Scope:** Repeated requests by the same user for the same event intentionally create independent `CONFIRMED` bookings. Full request-idempotency-key infrastructure is outside the assessment scope; the planned frontend will disable duplicate submissions while a booking request is pending.
+- **Repeated Intentional Bookings & Idempotency Scope:** Repeated requests by the same user for the same event intentionally create independent `CONFIRMED` bookings. Full request-idempotency-key infrastructure is outside the assessment scope; the frontend disables duplicate submissions while a booking request is pending.
 - **Non-Negative Inventory & Rollback Guarantees:** Seat safety is enforced by three independent layers: strict request validation, transactional `FOR UPDATE` row locking combined with an atomic conditional decrement (`seatsAvailable >= tickets`), and the PostgreSQL `events_seats_available_non_negative` (`seats_available >= 0`) `CHECK` constraint. Both the seat decrement and booking insert run inside one `prisma.$transaction`, so any persistence failure rolls back the seat deduction completely.
 
 ### Administrative Seat Addition (`POST /api/events/:id/add-seats`)
@@ -576,10 +587,129 @@ The React + Vite + TypeScript client (**Evently**) uses Tailwind CSS, Base UI-co
   - Uses backend-authoritative updates (no optimistic mutations), synchronous + pending duplicate-submission guards, cancellation-safe reads (`AbortController`, request sequence guards, and session isolation), separate refresh-failure warnings with manual retry when a confirmed mutation's follow-up read fails, and non-retrying recovery flows for ambiguous network/server outcomes (checking active codes for create, latest record for edit, refreshed availability requiring explicit user acknowledgement for add-seats, and unfiltered `GET /api/events?includePast=true` for delete).
   - Preserves the no-timer architecture with zero event-expiry intervals or periodic inventory polling.
 
-### Current Frontend Implementation Scope
+### Completed Frontend Implementation Scope
 
 - **Implemented (Phases 5A, 5B, 5C & 5D):** Design system, shared Axios client and error normalization, `sessionStorage` persistence, `AuthContext`, `ProtectedRoute`/`AdminRoute`/`GuestRoute`, Login and Registration pages, responsive navbar/profile menu/mobile drawer, `NotFoundPage`, Event Discovery, Search, Filtering, and Ticket Booking (`DiscoverEventsPage`), My Bookings History & Full-Booking Cancellation (`MyBookingsPage`), and Administrator Event Management (`AdminEventsPage`).
 
+## Final Testing & Coverage Results
+
+Full execution details, per-file breakdowns, concurrency checks, rollback verification, and timezone test methodology are documented in [docs/test-report.md](docs/test-report.md).
+
+| Suite | Command | Result | Coverage (Stmts / Branch / Funcs / Lines) |
+|---|---|---|---|
+| **Backend** (`backend/`) | `npm run test:coverage` | **176 passed** (15 files) | `95.87%` / `91.93%` / `98.82%` / `95.87%` |
+| **Frontend Primary** (`frontend/`, `TZ=Asia/Kolkata`) | `npm run test:coverage` | **90 passed** (15 files) | `90.54%` / `83.87%` / `85.77%` / `90.54%` |
+| **Frontend DST** (`frontend/`, `TZ=America/New_York`) | `npm run test:dst` | **4 passed** (1 file) | — |
+| **Total Passing Tests** | — | **270 passed** (31 test file runs) | — |
+
+All final quality checks passed after the final code edit:
+
+- `backend/`: `npm run build`, `npm run lint`, and `npm run format:check` passed.
+- `frontend/`: `npm run build`, `npm run lint`, and `npm run format:check` passed.
+
+## Application Screenshots
+
+> **Status:** Screenshot files are pending manual capture and placement in `docs/screenshots/`. No placeholder or unverified image references are included below until the actual PNG files exist.
+
+Expected screenshots grouped by application flow (`docs/screenshots/`):
+
+### Authentication
+- `login.png` — Login page (pending)
+- `register.png` — Registration page (pending)
+
+### Event Discovery and Booking
+- `discover-events.png` — Event discovery grid (pending)
+- `event-filters.png` — Search bar and advanced filter drawer (pending)
+- `booking-dialog.png` — Ticket booking dialog (pending)
+- `booking-confirmation.png` — Confirmed booking summary state (pending)
+
+### Booking History and Cancellation
+- `my-bookings.png` — User booking history and status filters (pending)
+- `cancellation-dialog.png` — Booking cancellation confirmation modal (pending)
+
+### Administrator Event Management
+- `admin-events.png` — Administrator event management table and summary cards (pending)
+- `create-event.png` — Create event dialog (pending)
+- `edit-event.png` — Edit event dialog (pending)
+- `add-seats.png` — Add seats dialog (pending)
+- `delete-event.png` — Soft-delete confirmation dialog (pending)
+
+### Responsive Interface
+- `mobile-view.png` — Mobile responsive layout and navigation drawer (pending)
+
+## Security Considerations
+
+- **Password & Secret Hygiene:** Passwords are hashed with `bcrypt` (10 rounds) enforcing the 72 UTF-8 byte boundary without silent trimming. `JWT_SECRET` requires at least 32 UTF-8 bytes and rejects placeholder values on startup.
+- **Database Isolation & Least Privilege:** Development (`event_booking_dev`), Prisma shadow (`event_booking_shadow`), and test (`event_booking_test`) databases use separated non-superuser roles (`event_dev_user` and `event_test_user`), and automated tests verify active PostgreSQL identity before mutating data.
+- **Server-Authoritative RBAC & Ownership:** All protected routes authenticate JWT `HS256` tokens and re-load authoritative user roles from PostgreSQL. Administrative mutations require `ADMIN`, and booking history/cancellation enforce authenticated ownership (`req.user.id`).
+- **Error Redaction & CORS:** Error responses redact stack traces, SQL queries, and secrets in HTTP responses, while CORS restricts browser requests to explicit `CORS_ORIGIN` values.
+- **Client Token Storage Trade-Off:** JWT tokens are stored in `sessionStorage` and sent via `Authorization: Bearer <token>` headers rather than cookies, scoping tokens to the active browser tab while relying on React JSX escaping and strict avoidance of raw HTML injection (`dangerouslySetInnerHTML`).
+
+## Known Limitations
+
+- **No Pagination:** `GET /api/events`, `GET /api/events/search`, and `GET /api/bookings/me` return complete result sets for the assessment scope rather than paginated pages.
+- **No Request Idempotency Keys or Payment Processing:** Booking creation and cancellation rely on client duplicate-submission guards and recovery guidance (`My Bookings` / status refresh) rather than server-side idempotency keys or payment gateway integration.
+- **No Live Expiry Timers or Polling:** Event cards and booking cancellation buttons do not run background polling or live countdown timers; eligibility is evaluated on load, refresh, and immediately before submission, with the backend acting as the final authority.
+- **Baseline Browser XSS Scope:** Advanced browser security headers (such as a strict Content Security Policy) and `HttpOnly` cookie refresh-token rotation are outside the assessment scope.
+
 ## My AI Usage
 
-_To be updated as development progresses._
+This project used **ChatGPT by OpenAI** and **Google Antigravity** as development assistants alongside direct developer review, testing, and decision-making. Complete original conversation histories are tracked in the [prompts/](prompts/) directory and indexed in [prompts/README.md](prompts/README.md).
+
+> **Conversation Archive Status:** Approved Antigravity conversation IDs (`prompts/antigravity/`) and manual ChatGPT conversation text copies (`prompts/chatgpt/`) are currently **pending** developer approval/placement; not all conversation histories have been added to the repository yet.
+
+### ChatGPT by OpenAI
+
+Used for:
+
+- Understanding assignment requirements.
+- Architecture and technology-stack planning.
+- Database schema discussion.
+- API contract planning.
+- Authentication and authorization planning.
+- Transactional booking and cancellation rules.
+- Concurrency and inventory integrity test planning.
+- Breaking implementation into manageable phases.
+- Preparing implementation instructions.
+- Frontend design and user-experience planning.
+- Reviewing implementation reports.
+- Identifying edge cases and regression scenarios.
+- Preparing submission documentation.
+
+### Google Antigravity
+
+Used for:
+
+- Repository implementation.
+- Backend and frontend development.
+- Writing and executing automated tests.
+- Red-Green-Refactor development.
+- Debugging.
+- Refactoring.
+- TypeScript and configuration corrections.
+- Documentation updates.
+- Local Git commits.
+
+### Developer Involvement
+
+While AI tools assisted with planning, code generation, and automated test execution, the developer remained actively responsible for directing requirements, reviewing outputs, and verifying real application behavior:
+
+- **Reviewing and approving architectural decisions and business rules:** Reviewed the `Routes → Controllers → Services → Prisma` architecture, PostgreSQL `FOR UPDATE` locking strategy, isolated test database setup, and frontend state/UX boundaries before and after each phase.
+- **Reviewing implementation reports and manually testing application behaviour:** Verified running backend/frontend behavior manually in the browser across authentication, event discovery, booking, cancellation, and admin flows.
+- **Identifying usability issues and requesting corrections:** Caught UI/UX edge cases during manual review and requested targeted fixes.
+- **Reviewing completed application functionality:** Verified final feature completeness, security posture, and test coverage before submission.
+
+Genuine examples of developer-guided corrections and engineering rigor in this project include:
+
+1. **Role-aware post-login redirection correction:** Corrected `GuestRoute` / post-login redirection behavior so authenticated regular `USER` accounts redirected away from `/login` do not retain an `/admin` destination they are not authorized to access (`1dad89d`).
+2. **Filter-reset UX correction:** Refined the advanced filter panel in `EventFilters.tsx` so **Reset filters** clears only draft fields while keeping the drawer open, preserving active results until **Apply filters** is clicked (`9d058f9`), and later removed the duplicate browser-native search cancel icon (`77d3242`).
+3. **Concurrent overbooking prevention:** Enforced shared PostgreSQL `SELECT ... FOR UPDATE` row locking across booking, seat addition, event updates, soft deletion, and booking cancellation, verified with 20 real PostgreSQL concurrency tests including `pg_stat_activity` / `pg_blocking_pids` contention checks (`bookings-concurrency.test.ts`).
+4. **Actual PostgreSQL transaction rollback verification:** Added integration tests that force persistence failures inside `prisma.$transaction` after initial conditional writes succeed, confirming PostgreSQL rolls back seat decrements on failed bookings (`bookings.test.ts`) and status updates on failed cancellations (`booking-cancellation.test.ts`).
+5. **Deterministic timezone testing:** Configured primary frontend tests to execute deterministically under `TZ=Asia/Kolkata` via `pool: 'forks'` and added an isolated `TZ=America/New_York` DST test suite (`npm run test:dst`) covering 23-hour spring and 25-hour autumn calendar transitions (`date-dst.test.ts`).
+6. **Historical booking price preservation:** Persisted `unitPrice` and `totalPrice` snapshots on `Booking` records using exact `Prisma.Decimal` arithmetic so subsequent `PUT /api/events/:id` price updates never mutate past or existing booking totals.
+
+### Reflection on AI-Assisted Development
+
+- **Benefits:** Breaking the project into small, well-specified phases enabled fast progress while maintaining strict Red–Green–Refactor TDD discipline, high automated test coverage, and thorough edge-case verification (such as concurrency lock contention and DST calendar boundaries).
+- **Limitations:** AI-generated UI and routing flows still required hands-on manual testing to catch subtle UX issues (such as role-aware redirect edges, filter drawer reset behavior, shared validation error placement, and browser-native search input styling) and required explicit guardrails (like test-database identity checks and strict commit verification) to ensure safe execution.
+- *(Note for developer confirmation: Please review and confirm or adjust these reflection points to match your personal experience before final submission.)*
