@@ -174,7 +174,7 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
       within(dialog).getByRole('button', { name: /^create event$/i }),
     );
     expect(
-      within(dialog).getByText(/start time must be strictly in the future/i),
+      within(dialog).getByText(/date and time must be in the future/i),
     ).toBeInTheDocument();
     expect(within(dialog).getByText(/cannot be negative/i)).toBeInTheDocument();
     expect(
@@ -208,7 +208,7 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
       within(dialog).getByText(/greater than or equal to 0/i),
     ).toBeInTheDocument();
     expect(
-      within(dialog).getByText(/start time must be strictly in the future/i),
+      within(dialog).getByText(/date and time must be in the future/i),
     ).toBeInTheDocument();
 
     // Integer overflow on seatsAvailable (> 2147483647)
@@ -827,7 +827,7 @@ describe('Administrator Event Editing & Rescheduling (Phase 5D Cycle C)', () => 
     );
     expect(
       await within(dialog).findByText(
-        /start time must be strictly in the future/i,
+        /new date and time must be in the future/i,
       ),
     ).toBeInTheDocument();
     expect(putPayloads).toHaveLength(1);
@@ -842,7 +842,7 @@ describe('Administrator Event Editing & Rescheduling (Phase 5D Cycle C)', () => 
     );
     expect(
       await within(dialog).findByText(
-        /start time must be strictly in the future/i,
+        /new date and time must be in the future/i,
       ),
     ).toBeInTheDocument();
     expect(putPayloads).toHaveLength(1);
@@ -979,5 +979,152 @@ describe('Administrator Event Editing & Rescheduling (Phase 5D Cycle C)', () => 
       within(screen.getByRole('table')).getByText('42'),
     ).toBeInTheDocument();
     expect(screen.getByLabelText(/search events by name/i)).toHaveValue('Jazz');
+  });
+
+  it('displays shared future date-time error beneath both Event date and Event time when changing a past event date to another past date, while still allowing venue-only edits on the past event', async () => {
+    const user = userEvent.setup();
+    setStoredToken('admin-jwt');
+
+    const pastEvent = makeEvent({
+      id: 'evt-past-venue-edit',
+      eventCode: 'EVT-008',
+      name: 'Design Master Class',
+      venue: 'Foundry Design',
+      category: 'Workshop',
+      startsAt: '2026-12-01T18:00:00.000Z', // 1 Dec 2026, 23:30 IST (past)
+      ticketPrice: '999.00',
+      seatsAvailable: 30,
+    });
+    let currentEvents = [pastEvent];
+    const putPayloads: Array<Record<string, unknown>> = [];
+
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === '/auth/me') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: { success: true, message: 'OK', data: { user: ADMIN_USER } },
+        };
+      }
+      if (config.url === '/events' && config.method === 'get') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'OK',
+            data: { events: currentEvents, total: currentEvents.length },
+          },
+        };
+      }
+      if (
+        config.url === `/events/${pastEvent.id}` &&
+        config.method === 'put'
+      ) {
+        const body = JSON.parse(config.data as string) as Record<
+          string,
+          unknown
+        >;
+        putPayloads.push(body);
+        const updated: EventItem = {
+          ...currentEvents[0],
+          ...(typeof body.venue === 'string' ? { venue: body.venue } : {}),
+        };
+        currentEvents = [updated];
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'Event updated successfully.',
+            data: { event: updated },
+          },
+        };
+      }
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`);
+    };
+
+    renderAdminPage();
+    await screen.findByRole('table');
+
+    await user.click(
+      within(screen.getByRole('table')).getByRole('button', {
+        name: /actions for design master class/i,
+      }),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', { name: /edit event/i }),
+    );
+    let dialog = await screen.findByRole('dialog');
+
+    // Change date from 2026-12-01 to 2026-12-09 (still in the past)
+    const dateInput = within(dialog).getByLabelText(/event date/i);
+    const timeInput = within(dialog).getByLabelText(/event time/i);
+    await user.clear(dateInput);
+    await user.type(dateInput, '2026-12-09');
+    await user.click(
+      within(dialog).getByRole('button', { name: /save changes/i }),
+    );
+
+    const sharedError = await within(dialog).findByTestId(
+      'event-form-datetime-error',
+    );
+    expect(sharedError).toHaveTextContent(
+      /new date and time must be in the future/i,
+    );
+    expect(dateInput).toHaveAttribute('aria-invalid', 'true');
+    expect(timeInput).toHaveAttribute('aria-invalid', 'true');
+    expect(dateInput.getAttribute('aria-describedby')).toContain(
+      'event-form-datetime-error',
+    );
+    expect(timeInput.getAttribute('aria-describedby')).toContain(
+      'event-form-datetime-error',
+    );
+    expect(putPayloads).toHaveLength(0);
+
+    // Close and reopen, then edit ONLY the venue of the past event -> saves without changing startsAt
+    await user.click(within(dialog).getByRole('button', { name: /cancel/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    await user.click(
+      within(screen.getByRole('table')).getByRole('button', {
+        name: /actions for design master class/i,
+      }),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', { name: /edit event/i }),
+    );
+    dialog = await screen.findByRole('dialog');
+
+    const venueInput = within(dialog).getByLabelText(/venue/i);
+    await user.clear(venueInput);
+    await user.type(venueInput, 'Foundry Design Studio');
+    await user.click(
+      within(dialog).getByRole('button', { name: /save changes/i }),
+    );
+
+    await waitFor(() => {
+      expect(putPayloads).toHaveLength(1);
+    });
+    expect(putPayloads[0]).toEqual({ venue: 'Foundry Design Studio' });
+    expect(putPayloads[0]).not.toHaveProperty('startsAt');
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(
+      await screen.findByText(/event updated successfully/i),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('table')).getByText('Foundry Design Studio'),
+    ).toBeInTheDocument();
   });
 });
