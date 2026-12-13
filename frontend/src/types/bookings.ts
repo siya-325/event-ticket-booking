@@ -40,3 +40,8 @@ export interface BookingHistoryResponseData {
   bookings: BookingHistoryItem[];
   total: number;
 }
+
+export interface CancelBookingResponseData {
+  booking: BookingItem;
+  seatsAvailable: number;
+}
