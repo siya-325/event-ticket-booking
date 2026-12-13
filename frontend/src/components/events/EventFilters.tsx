@@ -101,7 +101,7 @@ export function EventFilters({
           onChange={(e) => onNameQueryChange(e.target.value)}
           placeholder="Search events by name..."
           aria-label="Search events by name"
-          className="pl-10 pr-9"
+          className="pl-10 pr-9 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
         />
         {nameQuery ? (
           <button
