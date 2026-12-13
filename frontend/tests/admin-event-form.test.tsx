@@ -1,6 +1,10 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from 'axios';
+import {
+  AxiosError,
+  type AxiosAdapter,
+  type InternalAxiosRequestConfig,
+} from 'axios';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppLayout } from '@/components/layout/AppLayout';
@@ -155,10 +159,7 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
 
     // Fill invalid values: negative price, fractional seats, past date
     await user.type(within(dialog).getByLabelText(/event code/i), 'evt-010');
-    await user.type(
-      within(dialog).getByLabelText(/event name/i),
-      'Test Event',
-    );
+    await user.type(within(dialog).getByLabelText(/event name/i), 'Test Event');
     await user.type(within(dialog).getByLabelText(/category/i), 'Comedy');
     await user.type(within(dialog).getByLabelText(/venue/i), 'City Hall');
     await user.type(within(dialog).getByLabelText(/event date/i), '2026-12-10');
@@ -175,9 +176,7 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     expect(
       within(dialog).getByText(/start time must be strictly in the future/i),
     ).toBeInTheDocument();
-    expect(
-      within(dialog).getByText(/cannot be negative/i),
-    ).toBeInTheDocument();
+    expect(within(dialog).getByText(/cannot be negative/i)).toBeInTheDocument();
     expect(
       within(dialog).getByText(/must be a whole number/i),
     ).toBeInTheDocument();
@@ -324,17 +323,15 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     expect(await screen.findByRole('table')).toBeInTheDocument();
 
     // Activate search filter & Upcoming tab before creating
-    await user.type(
-      screen.getByLabelText(/search events by name/i),
-      'Summit',
-    );
+    await user.type(screen.getByLabelText(/search events by name/i), 'Summit');
     await waitFor(() => {
       expect(searchCalls.length).toBeGreaterThanOrEqual(1);
     });
     await user.click(screen.getByRole('tab', { name: /^upcoming$/i }));
-    expect(
-      screen.getByRole('tab', { name: /^upcoming$/i }),
-    ).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /^upcoming$/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
 
     // Create a free, zero-seat event with an arbitrary new category
     await user.click(screen.getByRole('button', { name: /create event/i }));
@@ -349,10 +346,7 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
       'Community Showcase',
     );
     await user.type(within(dialog).getByLabelText(/category/i), 'Standup');
-    await user.type(
-      within(dialog).getByLabelText(/venue/i),
-      'Sabarmati Hall',
-    );
+    await user.type(within(dialog).getByLabelText(/venue/i), 'Sabarmati Hall');
     await user.type(within(dialog).getByLabelText(/event date/i), '2027-06-15');
     await user.type(within(dialog).getByLabelText(/event time/i), '18:00');
     await user.type(within(dialog).getByLabelText(/ticket price/i), '0');
@@ -390,9 +384,10 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     ).toBeInTheDocument();
 
     // Selected tab and active search remain preserved, while unfiltered summary updates to include the new event
-    expect(
-      screen.getByRole('tab', { name: /^upcoming$/i }),
-    ).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /^upcoming$/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     expect(screen.getByLabelText(/search events by name/i)).toHaveValue(
       'Summit',
     );
@@ -518,5 +513,471 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('Administrator Event Editing & Rescheduling (Phase 5D Cycle C)', () => {
+  let originalAdapter: AxiosAdapter | undefined;
+
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    originalAdapter = apiClient.defaults.adapter as AxiosAdapter | undefined;
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: new Date('2026-12-15T10:00:00.000Z'), // 2026-12-15 15:30 IST
+    });
+  });
+
+  afterEach(() => {
+    apiClient.defaults.adapter = originalAdapter;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('prepopulates local date/time from UTC, disables Save changes when unchanged, keeps seats read-only, and sends changed-fields-only PUT payload', async () => {
+    const user = userEvent.setup();
+    setStoredToken('admin-jwt');
+
+    const initialEvent = makeEvent({
+      id: 'evt-edit-1',
+      eventCode: 'EVT-EDIT-1',
+      name: 'Indie Music Festival',
+      venue: 'Old Amphitheatre',
+      category: 'Concert',
+      startsAt: '2027-06-15T12:30:45.123Z', // 15 Jun 2027, 18:00:45.123 IST
+      ticketPrice: '999.50',
+      seatsAvailable: 149,
+    });
+
+    let currentEvents = [initialEvent];
+    const putCalls: Array<{ url?: string; body: Record<string, unknown> }> = [];
+
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === '/auth/me') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: { success: true, message: 'OK', data: { user: ADMIN_USER } },
+        };
+      }
+      if (config.url === '/events' && config.method === 'get') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'OK',
+            data: { events: currentEvents, total: currentEvents.length },
+          },
+        };
+      }
+      if (
+        config.url === `/events/${initialEvent.id}` &&
+        config.method === 'put'
+      ) {
+        const body = JSON.parse(config.data as string) as Record<
+          string,
+          unknown
+        >;
+        putCalls.push({ url: config.url, body });
+        const updated: EventItem = {
+          ...initialEvent,
+          venue: (body.venue as string | undefined) ?? initialEvent.venue,
+          updatedAt: '2026-12-15T10:05:00.000Z',
+        };
+        currentEvents = [updated];
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'Event updated successfully.',
+            data: { event: updated },
+          },
+        };
+      }
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`);
+    };
+
+    renderAdminPage();
+    const table = await screen.findByRole('table');
+
+    const actionsBtn = within(table).getByRole('button', {
+      name: /actions for indie music festival/i,
+    });
+    await user.click(actionsBtn);
+    await user.click(
+      await screen.findByRole('menuitem', { name: /edit event/i }),
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByRole('heading', { name: /edit event/i }),
+    ).toBeInTheDocument();
+
+    // Prepopulated local values (18:00 IST, not 12:30 UTC!)
+    expect(within(dialog).getByLabelText(/event code/i)).toHaveValue(
+      'EVT-EDIT-1',
+    );
+    expect(within(dialog).getByLabelText(/event name/i)).toHaveValue(
+      'Indie Music Festival',
+    );
+    expect(within(dialog).getByLabelText(/category/i)).toHaveValue('Concert');
+    expect(within(dialog).getByLabelText(/venue/i)).toHaveValue(
+      'Old Amphitheatre',
+    );
+    expect(within(dialog).getByLabelText(/event date/i)).toHaveValue(
+      '2027-06-15',
+    );
+    expect(within(dialog).getByLabelText(/event time/i)).toHaveValue('18:00');
+    expect(within(dialog).getByLabelText(/ticket price/i)).toHaveValue(
+      '999.50',
+    );
+
+    // Available seats read-only and cannot be directly edited
+    const seatsReadonly = within(dialog).getByLabelText(/available seats/i);
+    expect(seatsReadonly).toHaveAttribute('readonly');
+    expect(
+      within(dialog).getByText(/managed separately through add seats/i),
+    ).toBeInTheDocument();
+
+    // Unchanged form cannot be submitted
+    const saveBtn = within(dialog).getByRole('button', {
+      name: /save changes/i,
+    });
+    expect(saveBtn).toBeDisabled();
+
+    // Changing time then restoring original displayed value keeps form unchanged and omits startsAt
+    const timeInput = within(dialog).getByLabelText(/event time/i);
+    await user.clear(timeInput);
+    await user.type(timeInput, '19:00');
+    expect(saveBtn).toBeEnabled();
+    await user.clear(timeInput);
+    await user.type(timeInput, '18:00');
+    expect(saveBtn).toBeDisabled();
+
+    // Change only venue -> sends { venue } only (no startsAt, no seatsAvailable, no id/timestamps)
+    const venueInput = within(dialog).getByLabelText(/venue/i);
+    await user.clear(venueInput);
+    await user.type(venueInput, 'Gandhinagar');
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
+
+    await waitFor(() => {
+      expect(putCalls).toHaveLength(1);
+    });
+    expect(putCalls[0].body).toEqual({ venue: 'Gandhinagar' });
+    expect(putCalls[0].body).not.toHaveProperty('seatsAvailable');
+    expect(putCalls[0].body).not.toHaveProperty('startsAt');
+    expect(putCalls[0].body).not.toHaveProperty('id');
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(
+      await screen.findByText(/event updated successfully/i),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('table')).getByText('Gandhinagar'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('table')).getByText('149'),
+    ).toBeInTheDocument();
+  });
+
+  it('allows editing past event descriptive fields while omitting historical startsAt and preserving seconds/ms, and allows rescheduling past events to future while rejecting past reschedules', async () => {
+    const user = userEvent.setup();
+    setStoredToken('admin-jwt');
+
+    const pastEvent = makeEvent({
+      id: 'evt-past-edit',
+      eventCode: 'EVT-PAST-E1',
+      name: 'Archive Design Talk',
+      venue: 'Studio A',
+      category: 'Workshop',
+      startsAt: '2026-12-01T12:30:45.123Z', // 1 Dec 2026, 18:00:45.123 IST (past)
+      ticketPrice: '500.00',
+      seatsAvailable: 12,
+    });
+
+    let currentEvents = [pastEvent];
+    const putPayloads: Array<Record<string, unknown>> = [];
+
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === '/auth/me') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: { success: true, message: 'OK', data: { user: ADMIN_USER } },
+        };
+      }
+      if (config.url === '/events' && config.method === 'get') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'OK',
+            data: { events: currentEvents, total: currentEvents.length },
+          },
+        };
+      }
+      if (config.url === `/events/${pastEvent.id}` && config.method === 'put') {
+        const body = JSON.parse(config.data as string) as Record<
+          string,
+          unknown
+        >;
+        putPayloads.push(body);
+        const updated: EventItem = {
+          ...currentEvents[0],
+          ...(typeof body.name === 'string' ? { name: body.name } : {}),
+          ...(typeof body.startsAt === 'string'
+            ? { startsAt: body.startsAt }
+            : {}),
+        };
+        currentEvents = [updated];
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'Event updated successfully.',
+            data: { event: updated },
+          },
+        };
+      }
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`);
+    };
+
+    renderAdminPage();
+    await screen.findByRole('table');
+
+    // Switch to Past tab and preserve it across edits
+    await user.click(screen.getByRole('tab', { name: /^past$/i }));
+    expect(screen.getByRole('tab', { name: /^past$/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    // Edit past event name without changing historical startsAt
+    await user.click(
+      within(screen.getByRole('table')).getByRole('button', {
+        name: /actions for archive design talk/i,
+      }),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', { name: /edit event/i }),
+    );
+    let dialog = await screen.findByRole('dialog');
+
+    const nameInput = within(dialog).getByLabelText(/event name/i);
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Archive Design Talk (Updated)');
+    await user.click(
+      within(dialog).getByRole('button', { name: /save changes/i }),
+    );
+
+    await waitFor(() => {
+      expect(putPayloads).toHaveLength(1);
+    });
+    expect(putPayloads[0]).toEqual({ name: 'Archive Design Talk (Updated)' });
+    expect(putPayloads[0]).not.toHaveProperty('startsAt');
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // Still on Past tab, historical timestamp precision preserved
+    expect(screen.getByRole('tab', { name: /^past$/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(currentEvents[0].startsAt).toBe('2026-12-01T12:30:45.123Z');
+
+    // Open Edit again: attempt past reschedule & exact-current-instant reschedule -> rejected client-side
+    await user.click(
+      within(screen.getByRole('table')).getByRole('button', {
+        name: /actions for archive design talk \(updated\)/i,
+      }),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', { name: /edit event/i }),
+    );
+    dialog = await screen.findByRole('dialog');
+
+    const dateInput = within(dialog).getByLabelText(/event date/i);
+    const timeInput = within(dialog).getByLabelText(/event time/i);
+
+    await user.clear(dateInput);
+    await user.type(dateInput, '2026-12-10');
+    await user.click(
+      within(dialog).getByRole('button', { name: /save changes/i }),
+    );
+    expect(
+      await within(dialog).findByText(
+        /start time must be strictly in the future/i,
+      ),
+    ).toBeInTheDocument();
+    expect(putPayloads).toHaveLength(1);
+
+    // Exact current instant (2026-12-15 15:30 IST) -> rejected
+    await user.clear(dateInput);
+    await user.type(dateInput, '2026-12-15');
+    await user.clear(timeInput);
+    await user.type(timeInput, '15:30');
+    await user.click(
+      within(dialog).getByRole('button', { name: /save changes/i }),
+    );
+    expect(
+      await within(dialog).findByText(
+        /start time must be strictly in the future/i,
+      ),
+    ).toBeInTheDocument();
+    expect(putPayloads).toHaveLength(1);
+
+    // Reschedule past event to a valid future date -> succeeds and moves from Past to Upcoming!
+    await user.clear(dateInput);
+    await user.type(dateInput, '2027-04-01');
+    await user.clear(timeInput);
+    await user.type(timeInput, '18:00');
+    await user.click(
+      within(dialog).getByRole('button', { name: /save changes/i }),
+    );
+
+    await waitFor(() => {
+      expect(putPayloads).toHaveLength(2);
+    });
+    expect(putPayloads[1]).toEqual({ startsAt: '2027-04-01T12:30:00.000Z' });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // Past tab stays selected and now shows No past events since the event moved to Upcoming
+    expect(screen.getByRole('tab', { name: /^past$/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(await screen.findByText(/no past events/i)).toBeInTheDocument();
+    expect(screen.getByTestId('admin-summary-upcoming')).toHaveTextContent('1');
+    expect(screen.getByTestId('admin-summary-past')).toHaveTextContent('0');
+  });
+
+  it('handles duplicate eventCode errors during edit without overwriting inventory and preserves active search filters', async () => {
+    const user = userEvent.setup();
+    setStoredToken('admin-jwt');
+
+    const evt = makeEvent({
+      id: 'evt-dup-edit',
+      eventCode: 'EVT-A',
+      name: 'Jazz Summit',
+      seatsAvailable: 42,
+    });
+    let putAttempts = 0;
+
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === '/auth/me') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: { success: true, message: 'OK', data: { user: ADMIN_USER } },
+        };
+      }
+      if (config.url === '/events' && config.method === 'get') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'OK',
+            data: { events: [evt], total: 1 },
+          },
+        };
+      }
+      if (config.url === '/events/search' && config.method === 'get') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'OK',
+            data: { events: [evt], total: 1 },
+          },
+        };
+      }
+      if (config.url === `/events/${evt.id}` && config.method === 'put') {
+        putAttempts += 1;
+        throw createHttpAxiosError(
+          409,
+          'EVENT_CODE_ALREADY_EXISTS',
+          'An event with this event code already exists.',
+          config,
+        );
+      }
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`);
+    };
+
+    renderAdminPage();
+    await screen.findByRole('table');
+
+    await user.type(screen.getByLabelText(/search events by name/i), 'Jazz');
+    await waitFor(() => {
+      expect(screen.getByLabelText(/search events by name/i)).toHaveValue(
+        'Jazz',
+      );
+    });
+
+    await user.click(
+      within(screen.getByRole('table')).getByRole('button', {
+        name: /actions for jazz summit/i,
+      }),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', { name: /edit event/i }),
+    );
+    const dialog = await screen.findByRole('dialog');
+
+    const codeInput = within(dialog).getByLabelText(/event code/i);
+    await user.clear(codeInput);
+    await user.type(codeInput, 'evt-taken');
+    await user.click(
+      within(dialog).getByRole('button', { name: /save changes/i }),
+    );
+
+    expect(
+      await within(dialog).findByText(
+        /an event with this event code already exists/i,
+      ),
+    ).toBeInTheDocument();
+    expect(putAttempts).toBe(1);
+    expect(within(dialog).getByLabelText(/event code/i)).toHaveValue(
+      'evt-taken',
+    );
+    await user.click(within(dialog).getByRole('button', { name: /cancel/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(
+      within(screen.getByRole('table')).getByText('42'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/search events by name/i)).toHaveValue('Jazz');
   });
 });

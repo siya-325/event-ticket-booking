@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { toLocalNextDayStartIso, toLocalStartOfDayIso } from '@/lib/date';
+import {
+  combineLocalDateTimeToIso,
+  toLocalNextDayStartIso,
+  toLocalStartOfDayIso,
+} from '@/lib/date';
 
 describe('Daylight-Saving Calendar Boundary Arithmetic (America/New_York)', () => {
   it('runs DST regression tests explicitly in America/New_York', () => {
@@ -32,5 +36,21 @@ describe('Daylight-Saving Calendar Boundary Arithmetic (America/New_York)', () =
     const diffHours =
       (Date.parse(endBeforeIso!) - Date.parse(startIso!)) / (60 * 60 * 1000);
     expect(diffHours).toBe(25);
+  });
+
+  it('rejects nonexistent local times during Spring DST transitions rather than silently normalizing them', () => {
+    // 2:30 AM on 2026-03-08 does not exist in America/New_York
+    const nonexistent = combineLocalDateTimeToIso('2026-03-08', '02:30');
+    expect(nonexistent).toEqual({
+      iso: null,
+      reason: 'nonexistent_dst_time',
+    });
+
+    // 3:30 AM EDT on 2026-03-08 exists and maps to 07:30Z
+    const validAfterJump = combineLocalDateTimeToIso('2026-03-08', '03:30');
+    expect(validAfterJump).toEqual({
+      iso: '2026-03-08T07:30:00.000Z',
+      reason: null,
+    });
   });
 });
