@@ -12,6 +12,8 @@ import { AdminEventCard } from '@/components/admin/AdminEventCard';
 import { AdminEventsTable } from '@/components/admin/AdminEventsTable';
 import { AdminEventSummary } from '@/components/admin/AdminEventSummary';
 import { AdminStatusTabs } from '@/components/admin/AdminStatusTabs';
+import { AddSeatsDialog } from '@/components/admin/AddSeatsDialog';
+import { DeleteEventDialog } from '@/components/admin/DeleteEventDialog';
 import { EventFormDialog } from '@/components/admin/EventFormDialog';
 import { ActiveFilters } from '@/components/events/ActiveFilters';
 import { EventFilters } from '@/components/events/EventFilters';
@@ -23,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/hooks/useAuth';
 import {
+  canAddSeatsToEvent,
   computeAdminEventSummary,
   filterAdminEventsByStatus,
   type AdminEventStatusFilter,
@@ -36,7 +39,7 @@ import {
   type EventFilterValues,
 } from '@/lib/event-filters';
 import { listAdminEvents, searchAdminEvents } from '@/services/events.service';
-import type { EventItem } from '@/types/events';
+import type { AddSeatsResponseData, EventItem } from '@/types/events';
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -122,6 +125,9 @@ export function AdminEventsPage() {
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [interactionNotice, setInteractionNotice] = useState<string | null>(
+    null,
+  );
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [revalidationWarning, setRevalidationWarning] = useState<string | null>(
     null,
@@ -130,6 +136,12 @@ export function AdminEventsPage() {
   const [isFormDialogOpen, setIsFormDialogOpen] = useState(false);
   const [formMode, setFormMode] = useState<'create' | 'edit'>('create');
   const [editingEvent, setEditingEvent] = useState<EventItem | null>(null);
+  const [seatAdditionEvent, setSeatAdditionEvent] = useState<EventItem | null>(
+    null,
+  );
+  const [isAddSeatsDialogOpen, setIsAddSeatsDialogOpen] = useState(false);
+  const [deletingEvent, setDeletingEvent] = useState<EventItem | null>(null);
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
 
   const requestIdRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -272,10 +284,15 @@ export function AdminEventsPage() {
       setEvents([]);
       setUnfilteredEvents([]);
       setErrorMessage(null);
+      setInteractionNotice(null);
       setSuccessMessage(null);
       setRevalidationWarning(null);
       setIsFormDialogOpen(false);
       setEditingEvent(null);
+      setIsAddSeatsDialogOpen(false);
+      setSeatAdditionEvent(null);
+      setIsDeleteDialogOpen(false);
+      setDeletingEvent(null);
       setIsInitialLoading(false);
       setIsRefreshing(false);
       return;
@@ -289,10 +306,15 @@ export function AdminEventsPage() {
       setAppliedName('');
       setAppliedFilters(INITIAL_EVENT_FILTERS);
       setErrorMessage(null);
+      setInteractionNotice(null);
       setSuccessMessage(null);
       setRevalidationWarning(null);
       setIsFormDialogOpen(false);
       setEditingEvent(null);
+      setIsAddSeatsDialogOpen(false);
+      setSeatAdditionEvent(null);
+      setIsDeleteDialogOpen(false);
+      setDeletingEvent(null);
     }
 
     void fetchAdminEvents({
@@ -353,6 +375,7 @@ export function AdminEventsPage() {
   function handleOpenCreateDialog() {
     setFormMode('create');
     setEditingEvent(null);
+    setInteractionNotice(null);
     setSuccessMessage(null);
     setRevalidationWarning(null);
     setIsFormDialogOpen(true);
@@ -361,9 +384,43 @@ export function AdminEventsPage() {
   const handleOpenEditDialog = useCallback((target: EventItem) => {
     setFormMode('edit');
     setEditingEvent(target);
+    setInteractionNotice(null);
     setSuccessMessage(null);
     setRevalidationWarning(null);
     setIsFormDialogOpen(true);
+  }, []);
+
+  const handleOpenAddSeatsDialog = useCallback(
+    (target: EventItem) => {
+      setSuccessMessage(null);
+      setRevalidationWarning(null);
+
+      if (!canAddSeatsToEvent(target)) {
+        setInteractionNotice(
+          `"${target.name}" has already started. Additional seats cannot be added.`,
+        );
+        void fetchAdminEvents({
+          name: appliedName,
+          filters: appliedFilters,
+          isInitial: false,
+          refreshUnfilteredToo: true,
+        });
+        return;
+      }
+
+      setInteractionNotice(null);
+      setSeatAdditionEvent(target);
+      setIsAddSeatsDialogOpen(true);
+    },
+    [fetchAdminEvents, appliedName, appliedFilters],
+  );
+
+  const handleOpenDeleteDialog = useCallback((target: EventItem) => {
+    setInteractionNotice(null);
+    setSuccessMessage(null);
+    setRevalidationWarning(null);
+    setDeletingEvent(target);
+    setIsDeleteDialogOpen(true);
   }, []);
 
   const handleRefreshUnfilteredForRecovery = useCallback(async (): Promise<
@@ -403,11 +460,29 @@ export function AdminEventsPage() {
     }
   }, [appliedName, appliedFilters]);
 
+  const revalidateAfterMutation = useCallback(
+    async (warningOnFailure: string) => {
+      const refreshed = await fetchAdminEvents({
+        name: appliedName,
+        filters: appliedFilters,
+        isInitial: false,
+        refreshUnfilteredToo: true,
+      });
+
+      if (!refreshed.ok) {
+        setErrorMessage(null);
+        setRevalidationWarning(warningOnFailure);
+      }
+    },
+    [fetchAdminEvents, appliedName, appliedFilters],
+  );
+
   const handleEventSaved = useCallback(
     async (savedEvent: EventItem, savedMode: 'create' | 'edit') => {
       setIsFormDialogOpen(false);
       setEditingEvent(null);
       setErrorMessage(null);
+      setInteractionNotice(null);
       setRevalidationWarning(null);
       setSuccessMessage(
         savedMode === 'create'
@@ -424,28 +499,66 @@ export function AdminEventsPage() {
         );
       }
 
-      const refreshed = await fetchAdminEvents({
-        name: appliedName,
-        filters: appliedFilters,
-        isInitial: false,
-        refreshUnfilteredToo: true,
-      });
-
-      if (!refreshed.ok) {
-        setErrorMessage(null);
-        setRevalidationWarning(
-          savedMode === 'create'
-            ? 'Event created successfully, but the event list could not be refreshed.'
-            : 'Event updated successfully, but the event list could not be refreshed.',
-        );
-      }
+      await revalidateAfterMutation(
+        savedMode === 'create'
+          ? 'Event created successfully, but the event list could not be refreshed.'
+          : 'Event updated successfully, but the event list could not be refreshed.',
+      );
     },
-    [fetchAdminEvents, appliedName, appliedFilters],
+    [revalidateAfterMutation],
   );
 
-  const noopEventAction = useCallback(() => {
-    // Wired in Cycle D
-  }, []);
+  const handleSeatsAdded = useCallback(
+    async (result: AddSeatsResponseData) => {
+      setIsAddSeatsDialogOpen(false);
+      setSeatAdditionEvent(null);
+      setErrorMessage(null);
+      setInteractionNotice(null);
+      setRevalidationWarning(null);
+      setSuccessMessage('Seats added successfully.');
+
+      setUnfilteredEvents((prev) =>
+        prev.map((item) =>
+          item.id === result.eventId
+            ? { ...item, seatsAvailable: result.seatsAvailable }
+            : item,
+        ),
+      );
+      setEvents((prev) =>
+        prev.map((item) =>
+          item.id === result.eventId
+            ? { ...item, seatsAvailable: result.seatsAvailable }
+            : item,
+        ),
+      );
+
+      await revalidateAfterMutation(
+        'Seats added successfully, but the event list could not be refreshed.',
+      );
+    },
+    [revalidateAfterMutation],
+  );
+
+  const handleEventDeleted = useCallback(
+    async (deletedEventId: string) => {
+      setIsDeleteDialogOpen(false);
+      setDeletingEvent(null);
+      setErrorMessage(null);
+      setInteractionNotice(null);
+      setRevalidationWarning(null);
+      setSuccessMessage('Event deleted successfully.');
+
+      setUnfilteredEvents((prev) =>
+        prev.filter((item) => item.id !== deletedEventId),
+      );
+      setEvents((prev) => prev.filter((item) => item.id !== deletedEventId));
+
+      await revalidateAfterMutation(
+        'Event deleted successfully, but the event list could not be refreshed.',
+      );
+    },
+    [revalidateAfterMutation],
+  );
 
   if (!isAdmin) {
     return null;
@@ -495,6 +608,14 @@ export function AdminEventsPage() {
           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
           <AlertTitle>Event inventory updated</AlertTitle>
           <AlertDescription>{successMessage}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {interactionNotice ? (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" aria-hidden="true" />
+          <AlertTitle>Action unavailable</AlertTitle>
+          <AlertDescription>{interactionNotice}</AlertDescription>
         </Alert>
       ) : null}
 
@@ -644,8 +765,8 @@ export function AdminEventsPage() {
               <AdminEventsTable
                 events={visibleEvents}
                 onEdit={handleOpenEditDialog}
-                onAddSeats={noopEventAction}
-                onDelete={noopEventAction}
+                onAddSeats={handleOpenAddSeatsDialog}
+                onDelete={handleOpenDeleteDialog}
               />
               <div className="space-y-3 md:hidden">
                 {visibleEvents.map((event) => (
@@ -653,8 +774,8 @@ export function AdminEventsPage() {
                     key={event.id}
                     event={event}
                     onEdit={handleOpenEditDialog}
-                    onAddSeats={noopEventAction}
-                    onDelete={noopEventAction}
+                    onAddSeats={handleOpenAddSeatsDialog}
+                    onDelete={handleOpenDeleteDialog}
                   />
                 ))}
               </div>
@@ -675,6 +796,32 @@ export function AdminEventsPage() {
         }}
         availableCategories={availableCategories}
         onSaved={handleEventSaved}
+        onRefreshUnfiltered={handleRefreshUnfilteredForRecovery}
+      />
+
+      <AddSeatsDialog
+        event={seatAdditionEvent}
+        open={isAddSeatsDialogOpen}
+        onOpenChange={(nextOpen) => {
+          setIsAddSeatsDialogOpen(nextOpen);
+          if (!nextOpen) {
+            setSeatAdditionEvent(null);
+          }
+        }}
+        onSeatsAdded={handleSeatsAdded}
+        onRefreshUnfiltered={handleRefreshUnfilteredForRecovery}
+      />
+
+      <DeleteEventDialog
+        event={deletingEvent}
+        open={isDeleteDialogOpen}
+        onOpenChange={(nextOpen) => {
+          setIsDeleteDialogOpen(nextOpen);
+          if (!nextOpen) {
+            setDeletingEvent(null);
+          }
+        }}
+        onDeleted={handleEventDeleted}
         onRefreshUnfiltered={handleRefreshUnfilteredForRecovery}
       />
     </div>

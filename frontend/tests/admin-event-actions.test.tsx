@@ -1,6 +1,10 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from 'axios';
+import {
+  AxiosError,
+  type AxiosAdapter,
+  type InternalAxiosRequestConfig,
+} from 'axios';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppLayout } from '@/components/layout/AppLayout';
@@ -61,7 +65,9 @@ function createHttpAxiosError(
   );
 }
 
-function createNetworkAxiosError(config: InternalAxiosRequestConfig): AxiosError {
+function createNetworkAxiosError(
+  config: InternalAxiosRequestConfig,
+): AxiosError {
   return new AxiosError('Network Error', AxiosError.ERR_NETWORK, config);
 }
 
@@ -128,7 +134,10 @@ describe('Administrative Seat Addition (Phase 5D Cycle D)', () => {
     });
 
     let currentEvents = [pastEvent, exactNowEvent, soldOutUpcoming];
-    const addSeatsPayloads: Array<{ url?: string; body: Record<string, unknown> }> = [];
+    const addSeatsPayloads: Array<{
+      url?: string;
+      body: Record<string, unknown>;
+    }> = [];
 
     apiClient.defaults.adapter = async (config) => {
       if (config.url === '/auth/me') {
@@ -278,7 +287,9 @@ describe('Administrative Seat Addition (Phase 5D Cycle D)', () => {
 
     // Switch to All events -> actual backend-returned 48 seats is shown (not estimate 50)
     await user.click(screen.getByRole('tab', { name: /^all events$/i }));
-    expect(within(screen.getByRole('table')).getByText('48')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('table')).getByText('48'),
+    ).toBeInTheDocument();
   });
 
   it('prevents invalid seat addition if controlled clock reaches event start time while Add seats dialog is open (without timers)', async () => {
@@ -397,7 +408,10 @@ describe('Administrative Seat Addition (Phase 5D Cycle D)', () => {
           },
         };
       }
-      if (config.url === `/events/${evt.id}/add-seats` && config.method === 'post') {
+      if (
+        config.url === `/events/${evt.id}/add-seats` &&
+        config.method === 'post'
+      ) {
         addSeatsAttempts += 1;
         if (mode === 'capacity_error') {
           throw createHttpAxiosError(
@@ -446,7 +460,9 @@ describe('Administrative Seat Addition (Phase 5D Cycle D)', () => {
       within(dialog).getByRole('button', { name: /^add seats$/i }),
     );
     expect(
-      await within(dialog).findByText(/exceed the maximum supported event seat capacity/i),
+      await within(dialog).findByText(
+        /exceed the maximum supported event seat capacity/i,
+      ),
     ).toBeInTheDocument();
     expect(addSeatsAttempts).toBe(1);
 
@@ -492,7 +508,9 @@ describe('Administrative Seat Addition (Phase 5D Cycle D)', () => {
         /seats added successfully, but the event list could not be refreshed/i,
       ),
     ).toBeInTheDocument();
-    expect(within(screen.getByRole('table')).getByText('150')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('table')).getByText('150'),
+    ).toBeInTheDocument();
   });
 });
 
@@ -634,9 +652,13 @@ describe('Administrator Event Deletion & Confirmation (Phase 5D Cycle D)', () =>
     );
 
     expect(
-      await within(dialog).findByText(/confirmed bookings exist/i),
+      await within(dialog).findByText(
+        /confirmed bookings and cannot currently be deleted/i,
+      ),
     ).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: /keep event/i }));
+    await user.click(
+      within(dialog).getByRole('button', { name: /keep event/i }),
+    );
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });

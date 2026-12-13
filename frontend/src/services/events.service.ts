@@ -1,7 +1,9 @@
 import { apiClient } from '@/services/api';
-import type { ApiSuccessResponse } from '@/types/api';
+import type { ApiMessageResponse, ApiSuccessResponse } from '@/types/api';
 import type { BookEventInput, BookEventResponseData } from '@/types/bookings';
 import type {
+  AddSeatsInput,
+  AddSeatsResponseData,
   AdminEventSearchParams,
   CreateEventInput,
   EventItem,
@@ -97,6 +99,33 @@ export async function updateAdminEvent(
     ApiSuccessResponse<EventMutationResponseData>
   >(`/events/${eventId}`, payload);
   return response.data.data.event;
+}
+
+/**
+ * Adds available seats to an upcoming event via POST /api/events/:id/add-seats.
+ */
+export async function addEventSeats(
+  eventId: string,
+  payload: AddSeatsInput,
+): Promise<AddSeatsResponseData> {
+  const response = await apiClient.post<
+    ApiSuccessResponse<AddSeatsResponseData>
+  >(`/events/${eventId}/add-seats`, {
+    seats: payload.seats,
+  });
+  return response.data.data;
+}
+
+/**
+ * Soft-deletes an event via DELETE /api/events/:id (response omits data).
+ */
+export async function deleteAdminEvent(
+  eventId: string,
+): Promise<ApiMessageResponse> {
+  const response = await apiClient.delete<ApiMessageResponse>(
+    `/events/${eventId}`,
+  );
+  return response.data;
 }
 
 /**
