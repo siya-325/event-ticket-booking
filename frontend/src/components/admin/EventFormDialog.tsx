@@ -43,7 +43,7 @@ function mapBackendFieldErrors(
   const mapped: EventFormErrors = {};
   for (const [key, message] of Object.entries(backendFields)) {
     if (key === 'startsAt') {
-      mapped.eventTime = message;
+      mapped.dateTime = message;
     } else if (
       key === 'eventCode' ||
       key === 'name' ||
@@ -119,8 +119,17 @@ export function EventFormDialog({
     nextValue: EventFormValues[K],
   ) {
     setValues((prev) => ({ ...prev, [field]: nextValue }));
-    if (fieldErrors[field]) {
-      setFieldErrors((prev) => ({ ...prev, [field]: undefined }));
+    if (
+      fieldErrors[field] ||
+      ((field === 'eventDate' || field === 'eventTime') && fieldErrors.dateTime)
+    ) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        [field]: undefined,
+        ...(field === 'eventDate' || field === 'eventTime'
+          ? { dateTime: undefined }
+          : {}),
+      }));
     }
     if (dialogError) {
       setDialogError(null);
@@ -200,7 +209,12 @@ export function EventFormDialog({
       if (normalized.code === 'EVENT_CODE_ALREADY_EXISTS') {
         setFieldErrors({ eventCode: normalized.message });
       } else if (normalized.code === 'INVALID_EVENT_DATE') {
-        setFieldErrors({ eventTime: normalized.message });
+        setFieldErrors({
+          dateTime:
+            mode === 'edit'
+              ? 'New date and time must be in the future.'
+              : 'Event date and time must be in the future.',
+        });
       } else if (normalized.code === 'VALIDATION_ERROR') {
         const mapped = mapBackendFieldErrors(normalized.fieldErrors);
         setFieldErrors(mapped);
@@ -415,54 +429,81 @@ export function EventFormDialog({
             ) : null}
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="event-form-date">Event date</Label>
-              <Input
-                id="event-form-date"
-                type="date"
-                value={values.eventDate}
-                onChange={(e) => updateField('eventDate', e.target.value)}
-                disabled={isSubmitting}
-                aria-invalid={Boolean(fieldErrors.eventDate)}
-                aria-describedby={
-                  fieldErrors.eventDate ? 'event-form-date-error' : undefined
-                }
-              />
-              {fieldErrors.eventDate ? (
-                <p
-                  id="event-form-date-error"
-                  role="alert"
-                  className="text-xs font-medium text-destructive"
-                >
-                  {fieldErrors.eventDate}
-                </p>
-              ) : null}
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="event-form-date">Event date</Label>
+                <Input
+                  id="event-form-date"
+                  type="date"
+                  value={values.eventDate}
+                  onChange={(e) => updateField('eventDate', e.target.value)}
+                  disabled={isSubmitting}
+                  aria-invalid={Boolean(
+                    fieldErrors.eventDate || fieldErrors.dateTime,
+                  )}
+                  aria-describedby={
+                    [
+                      fieldErrors.eventDate ? 'event-form-date-error' : null,
+                      fieldErrors.dateTime ? 'event-form-datetime-error' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || undefined
+                  }
+                />
+                {fieldErrors.eventDate ? (
+                  <p
+                    id="event-form-date-error"
+                    role="alert"
+                    className="text-xs font-medium text-destructive"
+                  >
+                    {fieldErrors.eventDate}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="event-form-time">Event time</Label>
+                <Input
+                  id="event-form-time"
+                  type="time"
+                  value={values.eventTime}
+                  onChange={(e) => updateField('eventTime', e.target.value)}
+                  disabled={isSubmitting}
+                  aria-invalid={Boolean(
+                    fieldErrors.eventTime || fieldErrors.dateTime,
+                  )}
+                  aria-describedby={
+                    [
+                      fieldErrors.eventTime ? 'event-form-time-error' : null,
+                      fieldErrors.dateTime ? 'event-form-datetime-error' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || undefined
+                  }
+                />
+                {fieldErrors.eventTime ? (
+                  <p
+                    id="event-form-time-error"
+                    role="alert"
+                    className="text-xs font-medium text-destructive"
+                  >
+                    {fieldErrors.eventTime}
+                  </p>
+                ) : null}
+              </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="event-form-time">Event time</Label>
-              <Input
-                id="event-form-time"
-                type="time"
-                value={values.eventTime}
-                onChange={(e) => updateField('eventTime', e.target.value)}
-                disabled={isSubmitting}
-                aria-invalid={Boolean(fieldErrors.eventTime)}
-                aria-describedby={
-                  fieldErrors.eventTime ? 'event-form-time-error' : undefined
-                }
-              />
-              {fieldErrors.eventTime ? (
-                <p
-                  id="event-form-time-error"
-                  role="alert"
-                  className="text-xs font-medium text-destructive"
-                >
-                  {fieldErrors.eventTime}
-                </p>
-              ) : null}
-            </div>
+            {fieldErrors.dateTime ? (
+              <p
+                id="event-form-datetime-error"
+                data-testid="event-form-datetime-error"
+                role="alert"
+                className="text-xs font-medium text-destructive"
+              >
+                {fieldErrors.dateTime}
+              </p>
+            ) : null}
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

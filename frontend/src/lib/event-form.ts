@@ -27,7 +27,9 @@ export interface EventFormValues {
 }
 
 export type EventFormField = keyof EventFormValues;
-export type EventFormErrors = Partial<Record<EventFormField, string>>;
+export type EventFormErrors = Partial<
+  Record<EventFormField | 'dateTime', string>
+>;
 
 export function normalizeEventCode(value: string): string {
   return value.trim().toUpperCase();
@@ -261,7 +263,7 @@ export function validateEventForm(
       } else if (converted.iso) {
         const startsAtMs = Date.parse(converted.iso);
         if (!Number.isFinite(startsAtMs) || startsAtMs <= nowMs) {
-          errors.eventTime = 'Event start time must be strictly in the future.';
+          errors.dateTime = 'Event date and time must be in the future.';
         } else {
           startsAtIso = converted.iso;
         }
@@ -340,8 +342,7 @@ export function validateEventForm(
         const origMs = Date.parse(original.startsAt);
         if (nextMs !== origMs) {
           if (!Number.isFinite(nextMs) || nextMs <= nowMs) {
-            errors.eventTime =
-              'Event start time must be strictly in the future.';
+            errors.dateTime = 'New date and time must be in the future.';
           } else {
             nextStartsAtIso = converted.iso;
           }
