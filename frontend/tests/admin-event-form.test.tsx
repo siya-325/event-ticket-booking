@@ -145,6 +145,11 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
       within(dialog).getByRole('heading', { name: /create event/i }),
     ).toBeInTheDocument();
 
+    // Event code is pre-filled from active events (EVT-001 -> EVT-002); clearing it verifies required validation
+    const codeInput = within(dialog).getByLabelText(/event code/i);
+    expect(codeInput).toHaveValue('EVT-002');
+    await user.clear(codeInput);
+
     // Submit empty form -> required field errors
     await user.click(
       within(dialog).getByRole('button', { name: /^create event$/i }),
@@ -158,7 +163,7 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     expect(postCount).toBe(0);
 
     // Fill invalid values: negative price, fractional seats, past date
-    await user.type(within(dialog).getByLabelText(/event code/i), 'evt-010');
+    await user.type(codeInput, 'evt-010');
     await user.type(within(dialog).getByLabelText(/event name/i), 'Test Event');
     await user.type(within(dialog).getByLabelText(/category/i), 'Comedy');
     await user.type(within(dialog).getByLabelText(/venue/i), 'City Hall');
@@ -337,10 +342,9 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     await user.click(screen.getByRole('button', { name: /create event/i }));
     const dialog = await screen.findByRole('dialog');
 
-    await user.type(
-      within(dialog).getByLabelText(/event code/i),
-      '  evt-free-0  ',
-    );
+    const codeInput = within(dialog).getByLabelText(/event code/i);
+    await user.clear(codeInput);
+    await user.type(codeInput, '  evt-free-0  ');
     await user.type(
       within(dialog).getByLabelText(/event name/i),
       'Community Showcase',
@@ -467,7 +471,9 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     await user.click(screen.getByRole('button', { name: /create event/i }));
     const dialog = await screen.findByRole('dialog');
 
-    await user.type(within(dialog).getByLabelText(/event code/i), 'EVT-001');
+    const initialCodeInput = within(dialog).getByLabelText(/event code/i);
+    await user.clear(initialCodeInput);
+    await user.type(initialCodeInput, 'EVT-001');
     await user.type(
       within(dialog).getByLabelText(/event name/i),
       'Duplicate Code Event',
@@ -513,6 +519,182 @@ describe('Administrator Event Creation Form & Validation (Phase 5D Cycle B)', ()
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+  });
+
+  it('auto-generates the next sequential EVT-XXX event code from unfiltered events (including past events and during filtered search), allows admin override, and defaults to EVT-001 when empty', async () => {
+    const user = userEvent.setup();
+    setStoredToken('admin-jwt');
+
+    let currentEvents: EventItem[] = [
+      makeEvent({
+        id: 'evt-2',
+        eventCode: 'EVT-002',
+        name: 'Filtered Concert',
+        startsAt: '2026-12-20T12:30:00.000Z',
+      }),
+      makeEvent({
+        id: 'evt-8',
+        eventCode: 'EVT-008',
+        name: 'Past Workshop',
+        startsAt: '2026-12-01T12:30:00.000Z',
+      }),
+    ];
+    const postedPayloads: Array<Record<string, unknown>> = [];
+
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === '/auth/me') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: { success: true, message: 'OK', data: { user: ADMIN_USER } },
+        };
+      }
+      if (config.url === '/events' && config.method === 'get') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'OK',
+            data: { events: currentEvents, total: currentEvents.length },
+          },
+        };
+      }
+      if (config.url === '/events/search' && config.method === 'get') {
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'OK',
+            data: { events: [currentEvents[0]], total: 1 },
+          },
+        };
+      }
+      if (config.url === '/events' && config.method === 'post') {
+        const body = JSON.parse(config.data as string) as Record<
+          string,
+          unknown
+        >;
+        postedPayloads.push(body);
+        const created = makeEvent({
+          id: `evt-${postedPayloads.length + 10}`,
+          eventCode: body.eventCode as string,
+          name: body.name as string,
+        });
+        currentEvents = [...currentEvents, created];
+        return {
+          status: 201,
+          statusText: 'Created',
+          headers: {},
+          config,
+          data: {
+            success: true,
+            message: 'Event created successfully.',
+            data: { event: created },
+          },
+        };
+      }
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`);
+    };
+
+    renderAdminPage();
+    await screen.findByRole('table');
+
+    // Filter down to only EVT-002; EVT-008 is excluded from filtered table
+    await user.type(
+      screen.getByLabelText(/search events by name/i),
+      'Filtered',
+    );
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole('table')).queryByText('Past Workshop'),
+      ).not.toBeInTheDocument();
+    });
+
+    // Open Create event -> pre-fills EVT-009 (computed from unfiltered collection including past EVT-008)
+    await user.click(screen.getByRole('button', { name: /create event/i }));
+    let dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText(/event code/i)).toHaveValue(
+      'EVT-009',
+    );
+
+    // Submit directly using the auto-generated EVT-009
+    await user.type(
+      within(dialog).getByLabelText(/event name/i),
+      'Auto Code Gala',
+    );
+    await user.type(within(dialog).getByLabelText(/category/i), 'Concert');
+    await user.type(within(dialog).getByLabelText(/venue/i), 'Grand Hall');
+    await user.type(within(dialog).getByLabelText(/event date/i), '2027-06-15');
+    await user.type(within(dialog).getByLabelText(/event time/i), '18:00');
+    await user.type(within(dialog).getByLabelText(/ticket price/i), '500');
+    await user.type(
+      within(dialog).getByLabelText(/initial available seats/i),
+      '50',
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: /^create event$/i }),
+    );
+
+    await waitFor(() => {
+      expect(postedPayloads).toHaveLength(1);
+    });
+    expect(postedPayloads[0].eventCode).toBe('EVT-009');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // Open Create event again -> now pre-fills EVT-010, and admin can override it to a custom code
+    await user.click(screen.getByRole('button', { name: /create event/i }));
+    dialog = await screen.findByRole('dialog');
+    const codeInput = within(dialog).getByLabelText(/event code/i);
+    expect(codeInput).toHaveValue('EVT-010');
+
+    await user.clear(codeInput);
+    await user.type(codeInput, 'custom-2027');
+    await user.type(
+      within(dialog).getByLabelText(/event name/i),
+      'Custom Code Gala',
+    );
+    await user.type(within(dialog).getByLabelText(/category/i), 'Concert');
+    await user.type(within(dialog).getByLabelText(/venue/i), 'Grand Hall');
+    await user.type(within(dialog).getByLabelText(/event date/i), '2027-06-20');
+    await user.type(within(dialog).getByLabelText(/event time/i), '18:00');
+    await user.type(within(dialog).getByLabelText(/ticket price/i), '250');
+    await user.type(
+      within(dialog).getByLabelText(/initial available seats/i),
+      '30',
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: /^create event$/i }),
+    );
+
+    await waitFor(() => {
+      expect(postedPayloads).toHaveLength(2);
+    });
+    expect(postedPayloads[1].eventCode).toBe('CUSTOM-2027');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // When active event list becomes empty, Create event pre-fills EVT-001
+    currentEvents = [];
+    await user.click(screen.getByRole('button', { name: /clear search query/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/no active event records/i)).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: /create event/i }));
+    dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText(/event code/i)).toHaveValue(
+      'EVT-001',
+    );
   });
 });
 

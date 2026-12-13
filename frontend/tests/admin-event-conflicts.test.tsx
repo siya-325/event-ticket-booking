@@ -417,10 +417,9 @@ describe('Administrator Mutation Safety, Concurrency, Session Isolation & No-Tim
     // Create succeeds while post-create refresh fails -> keeps success + refresh warning without auto-retry
     await user.click(screen.getByRole('button', { name: /create event/i }));
     const createDialog = await screen.findByRole('dialog');
-    await user.type(
-      within(createDialog).getByLabelText(/event code/i),
-      'EVT-W',
-    );
+    const createCodeInput = within(createDialog).getByLabelText(/event code/i);
+    await user.clear(createCodeInput);
+    await user.type(createCodeInput, 'EVT-W');
     await user.type(
       within(createDialog).getByLabelText(/event name/i),
       'Warn Test',
