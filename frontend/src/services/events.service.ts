@@ -3,8 +3,12 @@ import type { ApiSuccessResponse } from '@/types/api';
 import type { BookEventInput, BookEventResponseData } from '@/types/bookings';
 import type {
   AdminEventSearchParams,
+  CreateEventInput,
+  EventItem,
   EventListResponseData,
+  EventMutationResponseData,
   EventSearchParams,
+  UpdateEventInput,
 } from '@/types/events';
 
 /**
@@ -68,6 +72,31 @@ export async function searchAdminEvents(
     signal,
   });
   return response.data.data;
+}
+
+/**
+ * Creates a new upcoming event via POST /api/events.
+ */
+export async function createAdminEvent(
+  payload: CreateEventInput,
+): Promise<EventItem> {
+  const response = await apiClient.post<
+    ApiSuccessResponse<EventMutationResponseData>
+  >('/events', payload);
+  return response.data.data.event;
+}
+
+/**
+ * Partially updates an existing non-deleted event via PUT /api/events/:id.
+ */
+export async function updateAdminEvent(
+  eventId: string,
+  payload: UpdateEventInput,
+): Promise<EventItem> {
+  const response = await apiClient.put<
+    ApiSuccessResponse<EventMutationResponseData>
+  >(`/events/${eventId}`, payload);
+  return response.data.data.event;
 }
 
 /**

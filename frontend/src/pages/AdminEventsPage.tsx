@@ -1,14 +1,24 @@
-import { CalendarDays, Plus, RefreshCw, SearchX, Ticket } from 'lucide-react';
+import {
+  AlertCircle,
+  CalendarDays,
+  CheckCircle2,
+  Plus,
+  RefreshCw,
+  SearchX,
+  Ticket,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminEventCard } from '@/components/admin/AdminEventCard';
 import { AdminEventsTable } from '@/components/admin/AdminEventsTable';
 import { AdminEventSummary } from '@/components/admin/AdminEventSummary';
 import { AdminStatusTabs } from '@/components/admin/AdminStatusTabs';
+import { EventFormDialog } from '@/components/admin/EventFormDialog';
 import { ActiveFilters } from '@/components/events/ActiveFilters';
 import { EventFilters } from '@/components/events/EventFilters';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { ErrorState } from '@/components/shared/ErrorState';
 import { PageHeader } from '@/components/shared/PageHeader';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/hooks/useAuth';
@@ -112,6 +122,14 @@ export function AdminEventsPage() {
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [revalidationWarning, setRevalidationWarning] = useState<string | null>(
+    null,
+  );
+
+  const [isFormDialogOpen, setIsFormDialogOpen] = useState(false);
+  const [formMode, setFormMode] = useState<'create' | 'edit'>('create');
+  const [editingEvent, setEditingEvent] = useState<EventItem | null>(null);
 
   const requestIdRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -144,9 +162,10 @@ export function AdminEventsPage() {
       name: string;
       filters: EventFilterValues;
       isInitial: boolean;
-    }): Promise<void> => {
+      refreshUnfilteredToo?: boolean;
+    }): Promise<{ ok: boolean; unfiltered: EventItem[] | null }> => {
       if (!activeIsAdminRef.current || !activeUserIdRef.current) {
-        return;
+        return { ok: false, unfiltered: null };
       }
 
       abortControllerRef.current?.abort();
@@ -170,12 +189,41 @@ export function AdminEventsPage() {
       );
 
       try {
-        const result = useSearchEndpoint
-          ? await searchAdminEvents(
+        if (useSearchEndpoint) {
+          const [searchResult, unfilteredResult] = await Promise.all([
+            searchAdminEvents(
               buildEventSearchParams(options.name, options.filters),
               controller.signal,
-            )
-          : await listAdminEvents(controller.signal);
+            ),
+            options.refreshUnfilteredToo
+              ? listAdminEvents(controller.signal)
+              : Promise.resolve(null),
+          ]);
+
+          if (
+            controller.signal.aborted ||
+            requestIdRef.current !== requestId ||
+            activeUserIdRef.current !== expectedUserId ||
+            !activeIsAdminRef.current
+          ) {
+            return { ok: false, unfiltered: null };
+          }
+
+          hasLoadedForUserRef.current = expectedUserId;
+          setEvents(searchResult.events);
+          if (unfilteredResult) {
+            setUnfilteredEvents(unfilteredResult.events);
+          }
+          setRevalidationWarning(null);
+          setIsInitialLoading(false);
+          setIsRefreshing(false);
+          return {
+            ok: true,
+            unfiltered: unfilteredResult ? unfilteredResult.events : null,
+          };
+        }
+
+        const result = await listAdminEvents(controller.signal);
 
         if (
           controller.signal.aborted ||
@@ -183,32 +231,33 @@ export function AdminEventsPage() {
           activeUserIdRef.current !== expectedUserId ||
           !activeIsAdminRef.current
         ) {
-          return;
+          return { ok: false, unfiltered: null };
         }
 
         hasLoadedForUserRef.current = expectedUserId;
         setEvents(result.events);
-        if (!useSearchEndpoint) {
-          setUnfilteredEvents(result.events);
-        }
+        setUnfilteredEvents(result.events);
+        setRevalidationWarning(null);
         setIsInitialLoading(false);
         setIsRefreshing(false);
+        return { ok: true, unfiltered: result.events };
       } catch (error) {
         const normalized = normalizeApiError(error);
         if (normalized.kind === 'cancelled' || controller.signal.aborted) {
-          return;
+          return { ok: false, unfiltered: null };
         }
 
         if (
           requestIdRef.current !== requestId ||
           activeUserIdRef.current !== expectedUserId
         ) {
-          return;
+          return { ok: false, unfiltered: null };
         }
 
         setErrorMessage(normalized.message);
         setIsInitialLoading(false);
         setIsRefreshing(false);
+        return { ok: false, unfiltered: null };
       }
     },
     [],
@@ -223,6 +272,10 @@ export function AdminEventsPage() {
       setEvents([]);
       setUnfilteredEvents([]);
       setErrorMessage(null);
+      setSuccessMessage(null);
+      setRevalidationWarning(null);
+      setIsFormDialogOpen(false);
+      setEditingEvent(null);
       setIsInitialLoading(false);
       setIsRefreshing(false);
       return;
@@ -236,6 +289,10 @@ export function AdminEventsPage() {
       setAppliedName('');
       setAppliedFilters(INITIAL_EVENT_FILTERS);
       setErrorMessage(null);
+      setSuccessMessage(null);
+      setRevalidationWarning(null);
+      setIsFormDialogOpen(false);
+      setEditingEvent(null);
     }
 
     void fetchAdminEvents({
@@ -293,8 +350,101 @@ export function AdminEventsPage() {
     setAppliedFilters(INITIAL_EVENT_FILTERS);
   }
 
+  function handleOpenCreateDialog() {
+    setFormMode('create');
+    setEditingEvent(null);
+    setSuccessMessage(null);
+    setRevalidationWarning(null);
+    setIsFormDialogOpen(true);
+  }
+
+  const handleOpenEditDialog = useCallback((target: EventItem) => {
+    setFormMode('edit');
+    setEditingEvent(target);
+    setSuccessMessage(null);
+    setRevalidationWarning(null);
+    setIsFormDialogOpen(true);
+  }, []);
+
+  const handleRefreshUnfilteredForRecovery = useCallback(async (): Promise<
+    EventItem[] | null
+  > => {
+    if (!activeIsAdminRef.current || !activeUserIdRef.current) {
+      return null;
+    }
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
+    const expectedUserId = activeUserIdRef.current;
+
+    try {
+      const result = await listAdminEvents(controller.signal);
+      if (
+        controller.signal.aborted ||
+        requestIdRef.current !== requestId ||
+        activeUserIdRef.current !== expectedUserId ||
+        !activeIsAdminRef.current
+      ) {
+        return null;
+      }
+
+      hasLoadedForUserRef.current = expectedUserId;
+      setUnfilteredEvents(result.events);
+      if (!hasActiveSearchCriteria(appliedName, appliedFilters)) {
+        setEvents(result.events);
+      }
+      return result.events;
+    } catch {
+      return null;
+    }
+  }, [appliedName, appliedFilters]);
+
+  const handleEventSaved = useCallback(
+    async (savedEvent: EventItem, savedMode: 'create' | 'edit') => {
+      setIsFormDialogOpen(false);
+      setEditingEvent(null);
+      setErrorMessage(null);
+      setRevalidationWarning(null);
+      setSuccessMessage(
+        savedMode === 'create'
+          ? 'Event created successfully.'
+          : 'Event updated successfully.',
+      );
+
+      if (savedMode === 'edit') {
+        setUnfilteredEvents((prev) =>
+          prev.map((item) => (item.id === savedEvent.id ? savedEvent : item)),
+        );
+        setEvents((prev) =>
+          prev.map((item) => (item.id === savedEvent.id ? savedEvent : item)),
+        );
+      }
+
+      const refreshed = await fetchAdminEvents({
+        name: appliedName,
+        filters: appliedFilters,
+        isInitial: false,
+        refreshUnfilteredToo: true,
+      });
+
+      if (!refreshed.ok) {
+        setErrorMessage(null);
+        setRevalidationWarning(
+          savedMode === 'create'
+            ? 'Event created successfully, but the event list could not be refreshed.'
+            : 'Event updated successfully, but the event list could not be refreshed.',
+        );
+      }
+    },
+    [fetchAdminEvents, appliedName, appliedFilters],
+  );
+
   const noopEventAction = useCallback(() => {
-    // Wired in subsequent Phase 5D cycles
+    // Wired in Cycle D
   }, []);
 
   if (!isAdmin) {
@@ -321,6 +471,7 @@ export function AdminEventsPage() {
                   name: appliedName,
                   filters: appliedFilters,
                   isInitial: false,
+                  refreshUnfilteredToo: true,
                 })
               }
               disabled={isInitialLoading || isRefreshing}
@@ -331,13 +482,51 @@ export function AdminEventsPage() {
               />
               Refresh
             </Button>
-            <Button type="button" size="sm">
+            <Button type="button" size="sm" onClick={handleOpenCreateDialog}>
               <Plus className="h-4 w-4" aria-hidden="true" />
               Create event
             </Button>
           </>
         }
       />
+
+      {successMessage ? (
+        <Alert variant="success">
+          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+          <AlertTitle>Event inventory updated</AlertTitle>
+          <AlertDescription>{successMessage}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {revalidationWarning ? (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" aria-hidden="true" />
+          <AlertTitle>Event list refresh needed</AlertTitle>
+          <AlertDescription className="space-y-2">
+            <p>{revalidationWarning}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isRefreshing}
+              onClick={() =>
+                void fetchAdminEvents({
+                  name: appliedName,
+                  filters: appliedFilters,
+                  isInitial: false,
+                  refreshUnfilteredToo: true,
+                })
+              }
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              Refresh events
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       {isInitialLoading ? (
         <AdminEventsSkeleton />
@@ -350,6 +539,7 @@ export function AdminEventsPage() {
               name: appliedName,
               filters: appliedFilters,
               isInitial: hasLoadedForUserRef.current !== (user?.id ?? null),
+              refreshUnfilteredToo: true,
             })
           }
         />
@@ -359,7 +549,7 @@ export function AdminEventsPage() {
           title="No active event records"
           description="Create your first event to start managing schedules, pricing, and seat capacity."
           action={
-            <Button type="button">
+            <Button type="button" onClick={handleOpenCreateDialog}>
               <Plus className="h-4 w-4" aria-hidden="true" />
               Create event
             </Button>
@@ -413,6 +603,7 @@ export function AdminEventsPage() {
                   name: appliedName,
                   filters: appliedFilters,
                   isInitial: false,
+                  refreshUnfilteredToo: true,
                 })
               }
             />
@@ -452,7 +643,7 @@ export function AdminEventsPage() {
             <>
               <AdminEventsTable
                 events={visibleEvents}
-                onEdit={noopEventAction}
+                onEdit={handleOpenEditDialog}
                 onAddSeats={noopEventAction}
                 onDelete={noopEventAction}
               />
@@ -461,7 +652,7 @@ export function AdminEventsPage() {
                   <AdminEventCard
                     key={event.id}
                     event={event}
-                    onEdit={noopEventAction}
+                    onEdit={handleOpenEditDialog}
                     onAddSeats={noopEventAction}
                     onDelete={noopEventAction}
                   />
@@ -471,6 +662,21 @@ export function AdminEventsPage() {
           )}
         </div>
       )}
+
+      <EventFormDialog
+        mode={formMode}
+        event={editingEvent}
+        open={isFormDialogOpen}
+        onOpenChange={(nextOpen) => {
+          setIsFormDialogOpen(nextOpen);
+          if (!nextOpen) {
+            setEditingEvent(null);
+          }
+        }}
+        availableCategories={availableCategories}
+        onSaved={handleEventSaved}
+        onRefreshUnfiltered={handleRefreshUnfilteredForRecovery}
+      />
     </div>
   );
 }

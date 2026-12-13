@@ -1,11 +1,25 @@
 import type { EventItem } from '@/types/events';
 
 const CALENDAR_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+const LOCAL_TIME_REGEX = /^(\d{2}):(\d{2})$/;
 
 export interface CalendarDateParts {
   year: number;
   month: number;
   day: number;
+}
+
+export interface LocalTimeParts {
+  hour: number;
+  minute: number;
+}
+
+export type LocalDateTimeConversionFailure =
+  'invalid_date' | 'invalid_time' | 'nonexistent_dst_time';
+
+export interface LocalDateTimeConversionResult {
+  iso: string | null;
+  reason: LocalDateTimeConversionFailure | null;
 }
 
 /**
@@ -99,6 +113,97 @@ export function toLocalNextDayStartIso(dateString: string): string | null {
     parts.month - 1,
     parts.day + 1,
   ).toISOString();
+}
+
+/**
+ * Parses an HH:MM 24-hour local time string.
+ */
+export function parseLocalTime(value: string): LocalTimeParts | null {
+  const trimmed = value.trim();
+  const match = LOCAL_TIME_REGEX.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (
+    !Number.isInteger(hour) ||
+    !Number.isInteger(minute) ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59
+  ) {
+    return null;
+  }
+
+  return { hour, minute };
+}
+
+/**
+ * Formats an ISO 8601 UTC timestamp into a local YYYY-MM-DD value for date inputs.
+ */
+export function formatIsoToLocalDateInput(isoTimestamp: string): string {
+  const parsed = new Date(isoTimestamp);
+  if (Number.isNaN(parsed.getTime())) {
+    return '';
+  }
+
+  const year = String(parsed.getFullYear()).padStart(4, '0');
+  const month = String(parsed.getMonth() + 1).padStart(2, '0');
+  const day = String(parsed.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Formats an ISO 8601 UTC timestamp into a local HH:MM value for time inputs.
+ */
+export function formatIsoToLocalTimeInput(isoTimestamp: string): string {
+  const parsed = new Date(isoTimestamp);
+  if (Number.isNaN(parsed.getTime())) {
+    return '';
+  }
+
+  const hour = String(parsed.getHours()).padStart(2, '0');
+  const minute = String(parsed.getMinutes()).padStart(2, '0');
+  return `${hour}:${minute}`;
+}
+
+/**
+ * Combines a local YYYY-MM-DD calendar date and HH:MM local time into an ISO 8601 UTC timestamp.
+ * Rejects nonexistent local times caused by spring DST transitions rather than normalizing them.
+ */
+export function combineLocalDateTimeToIso(
+  dateString: string,
+  timeString: string,
+): LocalDateTimeConversionResult {
+  const dateParts = parseCalendarDate(dateString);
+  if (!dateParts) {
+    return { iso: null, reason: 'invalid_date' };
+  }
+
+  const timeParts = parseLocalTime(timeString);
+  if (!timeParts) {
+    return { iso: null, reason: 'invalid_time' };
+  }
+
+  const candidate = new Date(0);
+  candidate.setFullYear(dateParts.year, dateParts.month - 1, dateParts.day);
+  candidate.setHours(timeParts.hour, timeParts.minute, 0, 0);
+
+  const matchesIntendedLocalComponents =
+    candidate.getFullYear() === dateParts.year &&
+    candidate.getMonth() === dateParts.month - 1 &&
+    candidate.getDate() === dateParts.day &&
+    candidate.getHours() === timeParts.hour &&
+    candidate.getMinutes() === timeParts.minute;
+
+  if (!matchesIntendedLocalComponents || Number.isNaN(candidate.getTime())) {
+    return { iso: null, reason: 'nonexistent_dst_time' };
+  }
+
+  return { iso: candidate.toISOString(), reason: null };
 }
 
 /**
