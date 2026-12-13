@@ -49,11 +49,7 @@ function renderDiscoverPage(useRealMyBookings = false) {
               <Route
                 path="/my-bookings"
                 element={
-                  useRealMyBookings ? (
-                    <MyBookingsPage />
-                  ) : (
-                    <h1>My Bookings</h1>
-                  )
+                  useRealMyBookings ? <MyBookingsPage /> : <h1>My Bookings</h1>
                 }
               />
             </Route>
@@ -642,7 +638,9 @@ describe('Ticket Booking Dialog & Interactions (Phase 5B Cycle C)', () => {
 
     await waitFor(() => {
       expect(
-        within(dialog).getByText(/check my bookings before attempting another booking/i),
+        within(dialog).getByText(
+          /check my bookings before attempting another booking/i,
+        ),
       ).toBeInTheDocument();
     });
 

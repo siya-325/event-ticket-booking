@@ -444,9 +444,10 @@ describe('Booking Cancellation Eligibility, Dialog & No-Timer Checks (Phase 5C C
     expect(
       screen.getByText(/booking cancelled successfully/i),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole('tab', { name: /^upcoming$/i }),
-    ).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /^upcoming$/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     expect(screen.getByText(/no upcoming bookings/i)).toBeInTheDocument();
 
     // Summary counts updated
@@ -472,9 +473,7 @@ describe('Booking Cancellation Eligibility, Dialog & No-Timer Checks (Phase 5C C
     ).toBeInTheDocument();
     expect(within(cancelledCard).getByText('₹450.00')).toBeInTheDocument();
     expect(within(cancelledCard).getByText('₹1,350.00')).toBeInTheDocument();
-    expect(
-      within(cancelledCard).getByText(/15 Dec 2026/i),
-    ).toBeInTheDocument();
+    expect(within(cancelledCard).getByText(/15 Dec 2026/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: /^all bookings$/i }));
     expect(screen.getAllByTestId('booking-card')).toHaveLength(2);

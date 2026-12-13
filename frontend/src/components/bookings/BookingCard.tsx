@@ -63,7 +63,10 @@ export function BookingCard({ booking, onRequestCancel }: BookingCardProps) {
               variant="outline"
               className={`max-w-full truncate ${badgeClass}`}
             >
-              <CategoryIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <CategoryIcon
+                className="h-3.5 w-3.5 shrink-0"
+                aria-hidden="true"
+              />
               <span className="truncate">{booking.event.category}</span>
             </Badge>
 

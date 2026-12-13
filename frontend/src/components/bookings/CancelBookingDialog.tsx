@@ -123,7 +123,9 @@ export function CancelBookingDialog({
       if (!matched) {
         setIsUncertainOutcome(false);
         setIsActionDisabled(true);
-        setDialogError('This booking could not be found in your booking history.');
+        setDialogError(
+          'This booking could not be found in your booking history.',
+        );
         return;
       }
 
@@ -334,15 +336,17 @@ export function CancelBookingDialog({
           <Button
             type="button"
             variant="destructive"
-            disabled={isSubmitting || isActionDisabled || isUncertainOutcome || isRefreshingStatus}
+            disabled={
+              isSubmitting ||
+              isActionDisabled ||
+              isUncertainOutcome ||
+              isRefreshingStatus
+            }
             onClick={() => void handleConfirmCancel()}
           >
             {isSubmitting ? (
               <>
-                <Loader2
-                  className="h-4 w-4 animate-spin"
-                  aria-hidden="true"
-                />
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 Cancelling booking...
               </>
             ) : (

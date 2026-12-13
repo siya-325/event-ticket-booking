@@ -524,18 +524,37 @@ The React + Vite + TypeScript client (**Evently**) uses Tailwind CSS, Base UI-co
 - **Ticket Booking Dialog (`frontend/src/components/events/BookingDialog.tsx`):**
   - Enforces positive integer ticket quantities (`1 <= tickets <= Math.min(seatsAvailable, 2147483647)`), rejects empty, zero, negative, fractional, and malformed values, permits booking all remaining seats, resets quantity to `1` for each newly opened event, and validates against the backend `Decimal(18, 2)` booking-total ceiling (`9999999999999999.99`).
   - Computes **Estimated total** using exact `BigInt` minor-unit arithmetic (`frontend/src/lib/currency.ts`) without floating-point multiplication, while treating the backend's returned `unitPrice` and `totalPrice` as authoritative.
-  - Submits `POST /api/events/:id/book` with `{ tickets }` only, guards against rapid duplicate submissions with a synchronous ref and disabled pending controls, and displays the **You're booked!** confirmation panel (`Booking total`, confirmed status, and **Continue exploring** button without adding My Bookings links or redirects in Phase 5B).
+  - Submits `POST /api/events/:id/book` with `{ tickets }` only, guards against rapid duplicate submissions with a synchronous ref and disabled pending controls, and displays the **You're booked!** confirmation panel (`Booking total`, confirmed status, explicit **View My Bookings** navigation, and **Continue exploring** button without automatic redirects).
 - **Conflict Handling, Inventory Refresh & Start-Time Eligibility:**
   - Never performs optimistic seat deduction; updates cards from confirmed backend booking responses and triggers background revalidation preserving active search/filters (keeping the confirmed success panel intact with a manual refresh notice if revalidation fails).
   - Handles `409 INSUFFICIENT_SEATS` strictly according to the verified backend envelope (`error.code`, `error.message`, and `{ field, message }[]` details without inventing numeric availability fields or regex-parsing messages): refreshes current availability (falling back to unfiltered `GET /api/events` if active filters exclude the event), preserves the user's selected quantity without silent reduction, disables confirmation if unavailable/sold out or if refresh fails, and handles `409 EVENT_ALREADY_STARTED`, `404 EVENT_NOT_FOUND`, and `400 BOOKING_TOTAL_LIMIT_EXCEEDED`.
-  - Handles ambiguous network/timeout booking outcomes without automatic retry by preventing immediate duplicate submission and prompting the user to verify their booking before retrying. Full request idempotency remains outside scope, and no payment processing exists.
+  - Handles ambiguous network/timeout booking outcomes without automatic retry by preventing immediate duplicate submission, prompting the user to check **My Bookings** before attempting another booking, and offering an explicit **Check My Bookings** navigation action. Full request idempotency remains outside scope, and no payment processing exists.
   - **No Event-Expiry Timers or Polling:** No page-level intervals, per-card timers, countdowns, or periodic inventory polling are implemented. An idle event card may retain its previous visual state until a refresh, natural render, or interaction. The frontend evaluates `startsAt > now` on load/refresh and performs immediate start-time checks before opening the booking dialog and before submitting a booking, while the backend remains authoritative for rejecting started-event bookings.
+
+### My Bookings & Booking Cancellation (Phase 5C)
+
+- **Booking History Integration (`frontend/src/pages/MyBookingsPage.tsx` & `frontend/src/services/bookings.service.ts`):**
+  - Fetches the authenticated user's complete booking history from `GET /api/bookings/me` on mount, when revisiting `/my-bookings`, and on manual refresh without sending client-supplied `userId` values or query parameters (both regular `USER` and `ADMIN` accounts view only their own bookings).
+  - Preserves backend newest-first ordering (`bookedAt` desc, `id` desc), renders vertically stacked `BookingCard` components with shared Evently category visuals, local date/time formatting, and supports cancellation-safe reads with `AbortController`, request sequence guards, and active-session isolation.
+  - Returning to Discover (`/`), refreshes upcoming event inventory via a fresh `GET /api/events` request.
+- **Summary Counts & Local Booking-History Filters (`BookingSummary.tsx`, `BookingHistoryFilters.tsx`):**
+  - Computes **Total bookings** (record count, not ticket count), **Upcoming**, and **Cancelled** metrics across the complete retrieved collection.
+  - Filters locally across **All bookings**, **Upcoming** (`CONFIRMED`, active event, `startsAt > now`), **Past** (`CONFIRMED`, `startsAt <= now`), and **Cancelled** (`CANCELLED`) tabs without extra API calls, keeping soft-deleted future-event bookings accessible under **All bookings** and preserving the selected tab across refreshes.
+- **Historical Snapshots & Event Availability:**
+  - Displays stored `Booking.unitPrice`, `Booking.totalPrice`, `tickets`, `bookedAt`, and `cancelledAt` snapshots (`Free` for `"0.00"` or exact `BigInt`-backed INR formatting under **Booking total**) without recalculating from current event prices.
+  - Identifies soft-deleted events as **Event unavailable** and past confirmed bookings as **Past event** while preserving historical booking details.
+- **No-Timer Cancellation Eligibility & Confirmation Dialog (`CancelBookingDialog.tsx`):**
+  - Evaluates cancellation eligibility (`canCancel === true`, `status === 'CONFIRMED'`, `event.deletedAt === null`, `event.startsAt > now`) on card render, refresh, dialog open, and immediately before submission—with no page-level intervals, countdowns, or cancellation-expiry timers.
+  - Confirmation modal (`Cancel this booking?`) focuses the non-destructive **Keep booking** action first, explains that all tickets in the booking will be cancelled and cannot be undone (no partial cancellation or refund promises), and submits `POST /api/bookings/:id/cancel` using the booking UUID with no unsupported payload fields and synchronous + pending-state duplicate submission protection.
+- **Transaction-Result State Updates, Conflicts & Ambiguous Outcome Recovery:**
+  - Applies cancellation strictly from confirmed backend responses (no optimistic `CANCELLED` transitions), merges returned fields while preserving nested event data, shows **Booking cancelled successfully.**, and revalidates history (retaining confirmed cancelled state with a refresh prompt if revalidation fails).
+  - Handles `409 BOOKING_ALREADY_CANCELLED`, `409 EVENT_ALREADY_STARTED`, `409 EVENT_UNAVAILABLE`, `404 BOOKING_NOT_FOUND`, `403 FORBIDDEN`, and `409 SEAT_CAPACITY_LIMIT_EXCEEDED` cleanly while refreshing authoritative history.
+  - Handles ambiguous timeout/network cancellation outcomes without automatic retry by refreshing `GET /api/bookings/me`, matching the booking by ID to show its authoritative `CANCELLED` or `CONFIRMED` state, and offering manual **Refresh booking status** recovery if refresh fails.
 
 ### Current Frontend Implementation Scope
 
-- **Implemented (Phases 5A & 5B):** Design system, shared Axios client and error normalization, `sessionStorage` persistence, `AuthContext`, `ProtectedRoute`/`AdminRoute`/`GuestRoute`, Login and Registration pages, responsive navbar/profile menu/mobile drawer, `NotFoundPage`, and the complete Event Discovery, Search, Filtering, and Ticket Booking experience (`DiscoverEventsPage`).
+- **Implemented (Phases 5A, 5B & 5C):** Design system, shared Axios client and error normalization, `sessionStorage` persistence, `AuthContext`, `ProtectedRoute`/`AdminRoute`/`GuestRoute`, Login and Registration pages, responsive navbar/profile menu/mobile drawer, `NotFoundPage`, Event Discovery, Search, Filtering, and Ticket Booking (`DiscoverEventsPage`), and My Bookings History & Full-Booking Cancellation (`MyBookingsPage`).
 - **Not Yet Implemented (Development Placeholders Only):**
-  - **Phase 5C:** My Bookings history table/cards and booking cancellation.
   - **Phase 5D:** Administrator event creation, editing, seat addition, and soft deletion.
 
 ## My AI Usage

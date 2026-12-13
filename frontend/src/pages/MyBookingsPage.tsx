@@ -93,7 +93,8 @@ function getEmptyFilterMessage(filter: BookingHistoryFilter): {
     case 'cancelled':
       return {
         title: 'No cancelled bookings',
-        description: 'Bookings you cancel will remain listed here for reference.',
+        description:
+          'Bookings you cancel will remain listed here for reference.',
       };
     default:
       return {
@@ -165,9 +166,7 @@ export function MyBookingsPage() {
         setRevalidationWarning(null);
         setSelectedBooking((prev) => {
           if (!prev) return null;
-          return (
-            result.bookings.find((item) => item.id === prev.id) ?? prev
-          );
+          return result.bookings.find((item) => item.id === prev.id) ?? prev;
         });
         setIsInitialLoading(false);
         setIsRefreshing(false);

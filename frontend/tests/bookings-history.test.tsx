@@ -100,7 +100,9 @@ function AccountSwitchProbe() {
   return null;
 }
 
-function renderMyBookingsApp(options: { withAccountSwitchProbe?: boolean } = {}) {
+function renderMyBookingsApp(
+  options: { withAccountSwitchProbe?: boolean } = {},
+) {
   return render(
     <MemoryRouter initialEntries={['/my-bookings']}>
       <AuthProvider>
@@ -285,9 +287,7 @@ describe('My Bookings History & Filtering (Phase 5C Cycle A)', () => {
     // Summary metrics reflect complete collection (booking counts, not ticket quantities)
     const summary = screen.getByLabelText(/booking summary/i);
     expect(within(summary).getByText('Total bookings')).toBeInTheDocument();
-    expect(within(summary).getByText('4')).toBeInTheDocument();
     expect(within(summary).getByText('Upcoming')).toBeInTheDocument();
-    expect(within(summary).getByText('1')).toBeInTheDocument();
     expect(within(summary).getByText('Cancelled')).toBeInTheDocument();
     expect(
       within(summary).getByTestId('summary-total-bookings'),
@@ -311,7 +311,9 @@ describe('My Bookings History & Filtering (Phase 5C Cycle A)', () => {
     expect(
       within(cards[2]).getByText('Community Design Meetup'),
     ).toBeInTheDocument();
-    expect(within(cards[3]).getByText('Annual Tech Summit')).toBeInTheDocument();
+    expect(
+      within(cards[3]).getByText('Annual Tech Summit'),
+    ).toBeInTheDocument();
 
     // Card 0: Upcoming confirmed details, local IST date & time, historical snapshots
     expect(within(cards[0]).getByText('Concert')).toBeInTheDocument();

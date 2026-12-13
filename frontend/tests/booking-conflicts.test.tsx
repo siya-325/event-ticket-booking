@@ -1197,7 +1197,9 @@ describe('Booking Cancellation Conflicts, Ambiguous Recovery & Session Isolation
         );
       }
       if (config.url === '/bookings/bk-not-found/cancel') {
-        currentBookings = currentBookings.filter((b) => b.id !== 'bk-not-found');
+        currentBookings = currentBookings.filter(
+          (b) => b.id !== 'bk-not-found',
+        );
         throw createApiError(
           404,
           'BOOKING_NOT_FOUND',
@@ -1259,7 +1261,9 @@ describe('Booking Cancellation Conflicts, Ambiguous Recovery & Session Isolation
     );
     await waitFor(() => {
       expect(
-        within(dialog).getByText(/already started and can no longer be cancelled/i),
+        within(dialog).getByText(
+          /already started and can no longer be cancelled/i,
+        ),
       ).toBeInTheDocument();
     });
     expect(
@@ -1294,7 +1298,9 @@ describe('Booking Cancellation Conflicts, Ambiguous Recovery & Session Isolation
       within(dialog).getByRole('button', { name: /cancel booking/i }),
     );
     await waitFor(() => {
-      expect(within(dialog).getByText(/could not be found/i)).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(/could not be found/i),
+      ).toBeInTheDocument();
     });
     await user.click(within(dialog).getByRole('button', { name: /close/i }));
     await waitFor(() => {
@@ -1313,7 +1319,9 @@ describe('Booking Cancellation Conflicts, Ambiguous Recovery & Session Isolation
       within(dialog).getByRole('button', { name: /cancel booking/i }),
     );
     await waitFor(() => {
-      expect(within(dialog).getByText(/do not have permission/i)).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(/do not have permission/i),
+      ).toBeInTheDocument();
     });
     await user.click(within(dialog).getByRole('button', { name: /close/i }));
 
@@ -1587,7 +1595,9 @@ describe('Booking Cancellation Conflicts, Ambiguous Recovery & Session Isolation
 
     renderMyBookingsApp();
     await waitFor(() => {
-      expect(screen.getByText('Revalidation Guard Concert')).toBeInTheDocument();
+      expect(
+        screen.getByText('Revalidation Guard Concert'),
+      ).toBeInTheDocument();
     });
 
     // Trigger slow background refresh before cancelling
@@ -1766,7 +1776,9 @@ describe('Booking Cancellation Conflicts, Ambiguous Recovery & Session Isolation
             success: true,
             message: 'OK',
             data: {
-              events: [makeEvent({ name: 'Fresh Discover Event', seatsAvailable: 10 })],
+              events: [
+                makeEvent({ name: 'Fresh Discover Event', seatsAvailable: 10 }),
+              ],
               total: 1,
             },
           },
