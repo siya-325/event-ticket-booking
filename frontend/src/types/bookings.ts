@@ -12,6 +12,15 @@ export interface BookingItem {
   cancelledAt: string | null;
 }
 
+export interface BookEventInput {
+  tickets: number;
+}
+
+export interface BookEventResponseData {
+  booking: BookingItem;
+  seatsAvailable: number;
+}
+
 export interface BookingHistoryEvent {
   id: string;
   eventCode: string;

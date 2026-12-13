@@ -16,3 +16,13 @@ export interface EventListResponseData {
   events: EventItem[];
   total: number;
 }
+
+export interface EventSearchParams {
+  name?: string;
+  venue?: string;
+  category?: string;
+  startDate?: string;
+  endBefore?: string;
+  minPrice?: string;
+  maxPrice?: string;
+}
