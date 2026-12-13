@@ -551,11 +551,34 @@ The React + Vite + TypeScript client (**Evently**) uses Tailwind CSS, Base UI-co
   - Handles `409 BOOKING_ALREADY_CANCELLED`, `409 EVENT_ALREADY_STARTED`, `409 EVENT_UNAVAILABLE`, `404 BOOKING_NOT_FOUND`, `403 FORBIDDEN`, and `409 SEAT_CAPACITY_LIMIT_EXCEEDED` cleanly while refreshing authoritative history.
   - Handles ambiguous timeout/network cancellation outcomes without automatic retry by refreshing `GET /api/bookings/me`, matching the booking by ID to show its authoritative `CANCELLED` or `CONFIRMED` state, and offering manual **Refresh booking status** recovery if refresh fails.
 
+### Administrator Event Management (Phase 5D)
+
+- **Administrator-Only Access & Listing (`frontend/src/pages/AdminEventsPage.tsx`):**
+  - Protected on the client by `AdminRoute` (regular `USER` accounts see **Access denied** and never initiate protected administrator listing requests; unauthenticated visitors redirect to `/login`), while the backend remains the authoritative boundary (`requireAdmin` and `403 FORBIDDEN` on `includePast=true` for non-admin users).
+  - Unlike **Discover** (`GET /api/events`, which always requests upcoming events only even for administrators), **Manage events** requests `GET /api/events?includePast=true` on mount, on manual refresh, and after mutations so administrators see both upcoming and past non-deleted events in backend `startsAt` ascending / `id` ascending order while soft-deleted events remain excluded.
+- **Summary Counts, Local Status Tabs & Responsive Layout:**
+  - Displays four compact summary cards (**Total events**, **Upcoming**, **Past**, and **Sold out**, where **Sold out** is strictly upcoming events with `0` available seats) computed from the complete unfiltered administrator collection.
+  - Defaults to the **All events** tab and filters locally across **All events**, **Upcoming**, **Past**, and **Sold out** without extra API calls, preserving the active tab across refreshes and mutations.
+  - Renders a structured desktop table (`AdminEventsTable.tsx`) and matching mobile cards (`AdminEventCard.tsx`) sharing common status, formatting (`Free` for `"0.00"` or exact `BigInt`-backed INR), and three-dot action-menu logic (`EventActionsMenu.tsx`).
+- **Administrator Search, Inclusive Dates & Dynamic Categories:**
+  - Searches via `GET /api/events/search?includePast=true` using the 300ms debounced name query and advanced filter drawer (`EventFilters.tsx`), reusing local calendar-date to UTC `startDate` / exclusive `endBefore` conversion for both historical and upcoming dates and preserving draft-only **Reset filters** behavior.
+  - Derives category options dynamically (case-insensitively deduplicated and sorted) from the unfiltered administrator collection so historical and arbitrary categories remain available.
+- **Event Creation & Partial Editing (`EventFormDialog.tsx`, `frontend/src/lib/event-form.ts`):**
+  - **Create Event (`POST /api/events`):** Validates normalized uppercase `eventCode` (3–30 chars), trimmed `name`/`venue`/`category` (supporting existing category suggestions or arbitrary new categories), numeric `ticketPrice` (`0` for free events, up to `Decimal(10, 2)`), integer `seatsAvailable` (`0` allowed for sold-out upcoming events, up to `2147483647`), and strictly future local date/time converted to ISO 8601 UTC while rejecting nonexistent spring DST local times.
+  - **Edit Event (`PUT /api/events/:id`):** Prepopulates local date/time inputs from UTC timestamps, keeps `seatsAvailable` read-only (disallowing direct seat edits), disables **Save changes** when no fields differ, and submits changed-fields-only payloads. Preserves existing historical `startsAt` timestamps (including seconds and milliseconds) when editing descriptive fields on past events, validates future `startsAt` only when start date/time is actually modified, and supports rescheduling past events into the future.
+- **Administrative Seat Addition (`AddSeatsDialog.tsx`):**
+  - Enabled only for upcoming events (`startsAt > now`; disabled for past or exact-start events) and rechecked immediately before submission without timers.
+  - Validates positive integer increments (`1` to `2147483647`) and local capacity ceiling checks, submits `{ seats }` to `POST /api/events/:id/add-seats`, handles `409 SEAT_CAPACITY_LIMIT_EXCEEDED` and `409 EVENT_ALREADY_STARTED`, and updates inventory strictly from the backend-confirmed `seatsAvailable` response rather than local estimates.
+- **Soft Deletion & Historical Integrity (`DeleteEventDialog.tsx`):**
+  - Opens a confirmation modal (**Delete this event?**) focused initially on **Keep event**, explains that listings will exclude the event while preserving historical bookings with no restoration, and submits `DELETE /api/events/:id` (handling `{ success: true, message }` without requiring a `data` property).
+  - Enforces backend active-booking restrictions (`409 EVENT_HAS_ACTIVE_BOOKINGS` keeps the event visible), allows soft deletion of past events, and never physically deletes historical booking records.
+- **Mutation Safety, Ambiguous Outcomes & No-Timer Architecture:**
+  - Uses backend-authoritative updates (no optimistic mutations), synchronous + pending duplicate-submission guards, cancellation-safe reads (`AbortController`, request sequence guards, and session isolation), separate refresh-failure warnings with manual retry when a confirmed mutation's follow-up read fails, and non-retrying recovery flows for ambiguous network/server outcomes (checking active codes for create, latest record for edit, refreshed availability requiring explicit user acknowledgement for add-seats, and unfiltered `GET /api/events?includePast=true` for delete).
+  - Preserves the no-timer architecture with zero event-expiry intervals or periodic inventory polling.
+
 ### Current Frontend Implementation Scope
 
-- **Implemented (Phases 5A, 5B & 5C):** Design system, shared Axios client and error normalization, `sessionStorage` persistence, `AuthContext`, `ProtectedRoute`/`AdminRoute`/`GuestRoute`, Login and Registration pages, responsive navbar/profile menu/mobile drawer, `NotFoundPage`, Event Discovery, Search, Filtering, and Ticket Booking (`DiscoverEventsPage`), and My Bookings History & Full-Booking Cancellation (`MyBookingsPage`).
-- **Not Yet Implemented (Development Placeholders Only):**
-  - **Phase 5D:** Administrator event creation, editing, seat addition, and soft deletion.
+- **Implemented (Phases 5A, 5B, 5C & 5D):** Design system, shared Axios client and error normalization, `sessionStorage` persistence, `AuthContext`, `ProtectedRoute`/`AdminRoute`/`GuestRoute`, Login and Registration pages, responsive navbar/profile menu/mobile drawer, `NotFoundPage`, Event Discovery, Search, Filtering, and Ticket Booking (`DiscoverEventsPage`), My Bookings History & Full-Booking Cancellation (`MyBookingsPage`), and Administrator Event Management (`AdminEventsPage`).
 
 ## My AI Usage
 
