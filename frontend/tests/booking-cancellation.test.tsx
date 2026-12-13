@@ -426,7 +426,11 @@ describe('Booking Cancellation Eligibility, Dialog & No-Timer Checks (Phase 5C C
     ).toBeDisabled();
 
     // No optimistic status update while pending
-    expect(screen.getByText('Summer Jazz Evening')).toBeInTheDocument();
+    const pendingCard = screen.getByTestId('booking-card');
+    expect(
+      within(pendingCard).getByText('Summer Jazz Evening'),
+    ).toBeInTheDocument();
+    expect(within(pendingCard).getByText('Confirmed')).toBeInTheDocument();
 
     await act(async () => {
       resolveCancel();

@@ -1,12 +1,20 @@
-import { CalendarDays, RefreshCw, Ticket } from 'lucide-react';
+import {
+  AlertCircle,
+  CalendarDays,
+  CheckCircle2,
+  RefreshCw,
+  Ticket,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BookingCard } from '@/components/bookings/BookingCard';
 import { BookingHistoryFilters } from '@/components/bookings/BookingHistoryFilters';
 import { BookingSummary } from '@/components/bookings/BookingSummary';
+import { CancelBookingDialog } from '@/components/bookings/CancelBookingDialog';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { ErrorState } from '@/components/shared/ErrorState';
 import { PageHeader } from '@/components/shared/PageHeader';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/hooks/useAuth';
@@ -14,10 +22,13 @@ import { normalizeApiError } from '@/lib/api-error';
 import {
   computeBookingSummary,
   filterBookings,
+  isBookingCancellable,
+  mergeCancelledBooking,
   type BookingHistoryFilter,
 } from '@/lib/bookings';
+import { hasEventStarted } from '@/lib/date';
 import { getMyBookings } from '@/services/bookings.service';
-import type { BookingHistoryItem } from '@/types/bookings';
+import type { BookingHistoryItem, BookingItem } from '@/types/bookings';
 
 function BookingHistorySkeleton() {
   return (
@@ -102,6 +113,16 @@ export function MyBookingsPage() {
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [interactionNotice, setInteractionNotice] = useState<string | null>(
+    null,
+  );
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [revalidationWarning, setRevalidationWarning] = useState<string | null>(
+    null,
+  );
+  const [selectedBooking, setSelectedBooking] =
+    useState<BookingHistoryItem | null>(null);
+  const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
 
   const requestIdRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -110,7 +131,9 @@ export function MyBookingsPage() {
   activeUserIdRef.current = user?.id ?? null;
 
   const fetchBookings = useCallback(
-    async (options: { isInitial: boolean }): Promise<BookingHistoryItem[] | null> => {
+    async (options: {
+      isInitial: boolean;
+    }): Promise<BookingHistoryItem[] | null> => {
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -139,6 +162,13 @@ export function MyBookingsPage() {
 
         hasLoadedForUserRef.current = expectedUserId;
         setBookings(result.bookings);
+        setRevalidationWarning(null);
+        setSelectedBooking((prev) => {
+          if (!prev) return null;
+          return (
+            result.bookings.find((item) => item.id === prev.id) ?? prev
+          );
+        });
         setIsInitialLoading(false);
         setIsRefreshing(false);
         return result.bookings;
@@ -172,6 +202,12 @@ export function MyBookingsPage() {
       setErrorMessage(null);
     }
 
+    setInteractionNotice(null);
+    setSuccessMessage(null);
+    setRevalidationWarning(null);
+    setSelectedBooking(null);
+    setIsCancelDialogOpen(false);
+
     void fetchBookings({
       isInitial: hasLoadedForUserRef.current !== currentUserId,
     });
@@ -180,6 +216,100 @@ export function MyBookingsPage() {
       abortControllerRef.current?.abort();
     };
   }, [fetchBookings, user?.id]);
+
+  const handleRequestCancel = useCallback(
+    (booking: BookingHistoryItem) => {
+      setSuccessMessage(null);
+      setRevalidationWarning(null);
+
+      if (!isBookingCancellable(booking)) {
+        const reason =
+          booking.event.deletedAt !== null
+            ? `"${booking.event.name}" is no longer available and this booking cannot be cancelled.`
+            : hasEventStarted(booking.event.startsAt)
+              ? `"${booking.event.name}" has already started and can no longer be cancelled.`
+              : `This booking for "${booking.event.name}" is no longer eligible for cancellation.`;
+        setInteractionNotice(reason);
+        void fetchBookings({ isInitial: false });
+        return;
+      }
+
+      setInteractionNotice(null);
+      setSelectedBooking(booking);
+      setIsCancelDialogOpen(true);
+    },
+    [fetchBookings],
+  );
+
+  const handleCancellationConfirmed = useCallback(
+    async (cancelled: BookingItem) => {
+      // Cancel any earlier in-flight read so stale CONFIRMED snapshots cannot overwrite this state
+      abortControllerRef.current?.abort();
+      requestIdRef.current += 1;
+
+      setBookings((prev) =>
+        prev.map((item) =>
+          item.id === cancelled.id
+            ? mergeCancelledBooking(item, cancelled)
+            : item,
+        ),
+      );
+      setIsCancelDialogOpen(false);
+      setSelectedBooking(null);
+      setInteractionNotice(null);
+      setErrorMessage(null);
+      setRevalidationWarning(null);
+      setSuccessMessage('Booking cancelled successfully.');
+
+      // Revalidate history from backend while preserving confirmed cancelled state on refresh failure
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const requestId = requestIdRef.current + 1;
+      requestIdRef.current = requestId;
+      const expectedUserId = activeUserIdRef.current;
+
+      setIsRefreshing(true);
+      try {
+        const refreshed = await getMyBookings(controller.signal);
+        if (
+          controller.signal.aborted ||
+          requestIdRef.current !== requestId ||
+          activeUserIdRef.current !== expectedUserId
+        ) {
+          return;
+        }
+        hasLoadedForUserRef.current = expectedUserId;
+        setBookings(refreshed.bookings);
+        setRevalidationWarning(null);
+      } catch (error) {
+        const normalized = normalizeApiError(error);
+        if (normalized.kind === 'cancelled' || controller.signal.aborted) {
+          return;
+        }
+        if (
+          requestIdRef.current !== requestId ||
+          activeUserIdRef.current !== expectedUserId
+        ) {
+          return;
+        }
+        setRevalidationWarning(
+          'Your booking was cancelled, but refreshed booking history could not be retrieved.',
+        );
+      } finally {
+        if (
+          requestIdRef.current === requestId &&
+          activeUserIdRef.current === expectedUserId
+        ) {
+          setIsRefreshing(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const handleRefreshHistory = useCallback(async () => {
+    return fetchBookings({ isInitial: false });
+  }, [fetchBookings]);
 
   const summary = useMemo(() => computeBookingSummary(bookings), [bookings]);
 
@@ -211,6 +341,45 @@ export function MyBookingsPage() {
           </Button>
         }
       />
+
+      {successMessage ? (
+        <Alert variant="success">
+          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+          <AlertTitle>Booking updated</AlertTitle>
+          <AlertDescription>{successMessage}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {revalidationWarning ? (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" aria-hidden="true" />
+          <AlertTitle>History refresh needed</AlertTitle>
+          <AlertDescription className="space-y-2">
+            <p>{revalidationWarning}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isRefreshing}
+              onClick={() => void fetchBookings({ isInitial: false })}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              Refresh history
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {interactionNotice ? (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" aria-hidden="true" />
+          <AlertTitle>Cancellation unavailable</AlertTitle>
+          <AlertDescription>{interactionNotice}</AlertDescription>
+        </Alert>
+      ) : null}
 
       {isInitialLoading ? (
         <BookingHistorySkeleton />
@@ -286,12 +455,29 @@ export function MyBookingsPage() {
           ) : (
             <div className="space-y-4">
               {filteredBookings.map((booking) => (
-                <BookingCard key={booking.id} booking={booking} />
+                <BookingCard
+                  key={booking.id}
+                  booking={booking}
+                  onRequestCancel={handleRequestCancel}
+                />
               ))}
             </div>
           )}
         </div>
       )}
+
+      <CancelBookingDialog
+        booking={selectedBooking}
+        open={isCancelDialogOpen}
+        onOpenChange={(nextOpen) => {
+          setIsCancelDialogOpen(nextOpen);
+          if (!nextOpen) {
+            setSelectedBooking(null);
+          }
+        }}
+        onCancellationConfirmed={handleCancellationConfirmed}
+        onRefreshHistory={handleRefreshHistory}
+      />
     </div>
   );
 }
