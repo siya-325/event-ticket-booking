@@ -137,7 +137,9 @@ describe('Ticket Booking Dialog & Interactions (Phase 5B Cycle C)', () => {
     const qtyInput = within(dialog).getByLabelText(/number of tickets/i);
     expect(qtyInput).toHaveValue('1');
     expect(within(dialog).getByText(/estimated total/i)).toBeInTheDocument();
-    expect(within(dialog).getByText('₹19.99')).toBeInTheDocument();
+    expect(
+      within(dialog).getByTestId('booking-estimated-total'),
+    ).toHaveTextContent('₹19.99');
 
     // Increment & decrement controls
     const decrementBtn = within(dialog).getByRole('button', {
